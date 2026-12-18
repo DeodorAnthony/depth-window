@@ -23,8 +23,8 @@ export const TOUCH = {
 export const LEVELS = [
   {
     name: 'First step',
-    hint: 'Tap the block next to the explorer to walk. Reach the gold tile.',
-    stuckHint: 'The blue path is lower down. Move your head until it touches your path, then tap it.',
+    hint: 'Tap the island next to the hero to run there. Reach the golden ring.',
+    stuckHint: 'The hazier path is lower down. Move your head until it touches your path, then tap it.',
     start: 0,
     goal: 7,
     blocks: [
@@ -34,8 +34,8 @@ export const LEVELS = [
   },
   {
     name: 'Up and over',
-    hint: 'Three heights now. Line up each step, then hold steady while the explorer crosses.',
-    stuckHint: 'Look for a block that is almost touching your path, and move your head to close the gap.',
+    hint: 'Three heights now. Line up each step, then hold steady while the hero crosses.',
+    stuckHint: 'Look for an island that is almost touching your path, and move your head to close the gap.',
     start: 0,
     goal: 13,
     blocks: [

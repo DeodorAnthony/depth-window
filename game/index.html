@@ -4,88 +4,104 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Sightline</title>
-<meta name="claude:search" content="Sightline is a head-tracked perspective puzzle prototype for phones. Blocks float at different heights inside the screen, and two blocks are connected whenever they look like they touch from where your eye is, so you move your head to line up paths and tap to walk a small explorer to a gold goal tile. Similar to Echochrome and Monument Valley.">
+<meta name="claude:search" content="Sightline is a head-tracked perspective puzzle prototype for phones, set high in the sky. Grassy floating islands hang at different heights above wispy clouds, and two islands are connected whenever they look like they touch from where your eye is, so you move your head to line up paths and tap to send a caped hero running to a gold goal. Similar to Echochrome and Monument Valley.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="theme-color" content="#0b0e14">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#6db8ee">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:dark;--ink:#f6f3ec;--dim:#b9b3a8;--glass:rgba(14,16,22,.76);--line:rgba(255,255,255,.14);--gold:#f6c453;--cyan:#7ee8ff}
+:root{color-scheme:light;--ink:#22406b;--soft:#5d7699;--cloud:#ffffff;--shade:#cfe2f3;--sun:#ffcf4a;--sun-dark:#e2a521;--sky:#6db8ee;--glow:#7ee8ff}
 *{box-sizing:border-box;min-width:0}
-html,body{margin:0;height:100%;background:#0b0e14;color:var(--ink);overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
-body{font:16px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
+html,body{margin:0;height:100%;background:var(--sky);color:var(--ink);overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+body{font:500 16px/1.4 Fredoka,"Arial Rounded MT Bold",system-ui,sans-serif}
 canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
 #cam{position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none}
-.ui{position:fixed;left:0;right:0;padding:0 max(14px,env(safe-area-inset-right)) 0 max(14px,env(safe-area-inset-left));display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}
+.ui{position:fixed;left:0;right:0;padding:0 max(14px,env(safe-area-inset-right)) 0 max(14px,env(safe-area-inset-left));display:flex;flex-direction:column;align-items:center;gap:12px;pointer-events:none}
 .ui>*{pointer-events:auto}
 [hidden]{display:none!important}
+/* Clouds: a white body with a chunky shadow, and puffs that billow over its top edge. */
+.cloud{position:relative;isolation:isolate;background:var(--cloud);border-radius:30px;box-shadow:0 6px 0 var(--shade),0 16px 34px rgba(25,70,120,.18)}
+.cloud::before{content:"";position:absolute;z-index:-1;left:3%;right:3%;top:-30px;height:76px;pointer-events:none;
+  background:radial-gradient(circle 40px at 9% 62px,#fff 98%,transparent),radial-gradient(circle 52px at 29% 62px,#fff 98%,transparent),
+  radial-gradient(circle 46px at 51% 64px,#fff 98%,transparent),radial-gradient(circle 54px at 73% 60px,#fff 98%,transparent),radial-gradient(circle 38px at 92% 64px,#fff 98%,transparent)}
+.puff{position:relative;isolation:isolate;background:var(--cloud);border-radius:999px;box-shadow:0 4px 0 var(--shade),0 10px 22px rgba(25,70,120,.16)}
+.puff::before{content:"";position:absolute;z-index:-1;left:9%;right:9%;top:-15px;height:40px;pointer-events:none;
+  background:radial-gradient(circle 17px at 12% 29px,#fff 96%,transparent),radial-gradient(circle 22px at 31% 28px,#fff 96%,transparent),
+  radial-gradient(circle 25px at 50% 29px,#fff 96%,transparent),radial-gradient(circle 22px at 69% 28px,#fff 96%,transparent),radial-gradient(circle 17px at 88% 29px,#fff 96%,transparent)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
-<canvas id="c" aria-label="Floating blocks at different heights inside the screen"></canvas>
+<canvas id="c" aria-label="Grassy islands floating at different heights above the clouds"></canvas>
 <video id="cam" playsinline muted autoplay></video>
 
 <style>
-#top{top:max(10px,env(safe-area-inset-top))}
-.pill{background:var(--glass);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:999px;padding:7px 14px;font-size:14px;font-weight:500;text-align:center;max-width:min(100%,30em)}
+#top{top:max(18px,calc(env(safe-area-inset-top) + 12px))}
+.pill{padding:8px 18px;font-size:15px;text-align:center;max-width:min(100%,30em)}
 .pill:empty{display:none}
-#title{font-weight:700;font-size:15px}
-#hint{border-radius:18px;line-height:1.35}
-#hint.alert{border-color:var(--cyan)}
-#stats{font-variant-numeric:tabular-nums;font-size:13px;color:var(--dim)}
+#title{font-weight:700;font-size:16px}
+#hint{border-radius:22px;line-height:1.3;font-weight:500}
+#hint.alert{background:#fff5d1;box-shadow:0 4px 0 #f1d48a,0 10px 22px rgba(25,70,120,.16)}
+#hint.alert::before{display:none}
+#stats{font-variant-numeric:tabular-nums;font-size:13px;color:var(--soft)}
 </style>
 <div class="ui" id="top">
-  <div class="pill" id="title"></div>
-  <div class="pill" id="hint" role="status" aria-live="polite"></div>
-  <div class="pill" id="stats" hidden></div>
+  <div class="pill puff" id="title"></div>
+  <div class="pill puff" id="hint" role="status" aria-live="polite"></div>
+  <div class="pill puff" id="stats" hidden></div>
 </div>
 
 <style>
-#bottom{bottom:max(14px,env(safe-area-inset-bottom))}
-.card{width:min(100%,420px);background:var(--glass);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);border:1px solid var(--line);border-radius:24px;padding:22px 20px 18px}
-.card h1{font-size:34px;line-height:1.05;margin:0 0 10px;font-weight:800;letter-spacing:-.01em}
-.card h2{font-size:22px;line-height:1.15;margin:0 0 8px}
-.card p{margin:0 0 14px;color:var(--dim)}
-.card small{display:block;color:var(--dim);font-size:13px;margin-top:12px}
+#bottom{bottom:max(18px,env(safe-area-inset-bottom))}
+.card{width:min(100%,420px);padding:24px 22px 20px}
+.card h1{font-size:46px;line-height:1;margin:0 0 10px;font-weight:700;color:var(--ink);letter-spacing:.01em}
+.card h2{font-size:26px;line-height:1.1;margin:0 0 8px;font-weight:700}
+.card p{margin:0 0 16px;color:var(--soft);font-weight:400}
+.card small{display:block;color:var(--soft);font-size:13px;font-weight:400;margin-top:14px}
 .card a{color:var(--ink)}
-button{font:inherit;font-weight:600;border:0;border-radius:14px;min-height:46px;padding:0 16px;cursor:pointer;color:var(--ink);background:rgba(255,255,255,.08)}
-button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid #fff;outline-offset:2px}
-button:disabled{opacity:.45}
-.primary{width:100%;background:var(--gold);color:#1a1405;font-size:17px}
-.quiet{width:100%;background:transparent;border:1px solid var(--line);margin-top:8px}
-#bar{display:flex;gap:8px;background:var(--glass);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:20px;padding:6px}
-#bar button{min-height:44px;font-size:15px}
-#lock[aria-pressed=true]{background:var(--cyan);color:#06222b}
+button{font:inherit;font-weight:600;border:0;border-radius:999px;min-height:48px;padding:0 18px;cursor:pointer;color:var(--ink);background:#eaf4fc;box-shadow:0 4px 0 var(--shade);transition:transform .08s,box-shadow .08s}
+button:active{transform:translateY(3px);box-shadow:0 1px 0 var(--shade)}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+button:disabled{opacity:.5}
+.primary{width:100%;background:var(--sun);color:#5a3a00;font-size:19px;font-weight:700;box-shadow:0 5px 0 var(--sun-dark)}
+.primary:active{box-shadow:0 2px 0 var(--sun-dark)}
+.quiet{width:100%;margin-top:12px}
+#bar{display:flex;gap:6px;padding:8px}
+#bar button{min-height:44px;font-size:15px;padding:0 14px;box-shadow:0 3px 0 var(--shade)}
+#lock[aria-pressed=true]{background:var(--glow);box-shadow:0 3px 0 #48b9d6}
 .row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px}
-.row output{color:var(--dim);font-variant-numeric:tabular-nums}
-.note{font-size:13px;color:var(--dim);margin:2px 0 10px}
-input[type=range]{width:100%;height:32px;accent-color:var(--gold)}
-input[type=checkbox]{width:24px;height:24px;accent-color:var(--gold)}
+.row output{color:var(--soft);font-variant-numeric:tabular-nums}
+.note{font-size:13px;color:var(--soft);margin:0 0 8px;font-weight:400}
+input[type=range]{width:100%;height:32px;accent-color:#f0b429}
+input[type=checkbox]{width:24px;height:24px;accent-color:#f0b429}
 label{flex:1}
 </style>
 <div class="ui" id="bottom">
-  <section class="card" id="intro">
+  <section class="card cloud" id="intro">
     <h1>Sightline</h1>
-    <p>Guide the explorer to the gold tile. The blocks float at different heights, and two blocks are connected whenever they <em>look</em> like they touch. Move your head to line up a path, then tap to walk.</p>
+    <p>Help the hero reach the golden ring. The islands float at different heights, and two islands are connected whenever they <em>look</em> like they touch. Move your head to line up a path, then tap to run.</p>
     <button class="primary" id="go">Start head tracking</button>
     <button class="quiet" id="touch">Use touch instead</button>
+    <small id="loading">Loading the islands…</small>
     <small>Prototype. Face tracking runs on this phone; no video leaves it.</small>
   </section>
 
-  <section class="card" id="calibrate" hidden>
+  <section class="card cloud" id="calibrate" hidden>
     <h2>Get comfortable</h2>
-    <p>Hold the phone where it feels natural, about 30 cm from your face, and look at the middle of the screen. The layers will line up from this spot.</p>
+    <p>Hold the phone where it feels natural, about 30 cm from your face, and look at the middle of the screen. The islands will line up from this spot.</p>
     <button class="primary" id="begin" disabled>Looking for your face…</button>
   </section>
 
-  <section class="card" id="done" hidden>
-    <h2 id="doneTitle">Level complete</h2>
+  <section class="card cloud" id="done" hidden>
+    <h2 id="doneTitle">Level complete!</h2>
     <p id="doneText"></p>
     <button class="primary" id="next">Next level</button>
   </section>
 
-  <section class="card" id="panel" hidden>
+  <section class="card cloud" id="panel" hidden>
     <h2>Settings</h2>
     <div class="row"><label for="boost">Parallax boost</label><output id="boostOut"></output></div>
     <input id="boost" type="range" min="1" max="2.5" step="0.1">
@@ -98,7 +114,7 @@ label{flex:1}
     <small><a href="../">Back to the depth window demo</a></small>
   </section>
 
-  <nav id="bar" hidden aria-label="Game controls">
+  <nav class="puff" id="bar" hidden aria-label="Game controls">
     <button id="lock" aria-pressed="false">Lock view</button>
     <button id="restart">Restart</button>
     <button id="settings" aria-expanded="false">Settings</button>
@@ -115,11 +131,14 @@ label{flex:1}
 <script type="module">
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { LEVELS, BLOCK_THICKNESS, buildWorld, project, unproject, touching, neighbours, findPath, headHint } from './logic.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { LEVELS, buildWorld, project, unproject, touching, neighbours, findPath, headHint } from './logic.js';
 import { HeadTracker, metersPerPoint as M } from './tracker.js';
 
-const NEAR = 0.02, FAR = 2, FLOOR = 0.14, STEP_TIME = 0.34;
-const COLORS = { layers: [0xe8d6ad, 0x86c9a6, 0x7393db], goal: 0xf6c453, explorer: 0xff6a4d, reach: 0x161c2a, cross: 0xffffff, glow: 0x7ee8ff };
+const NEAR = 0.02, FAR = 4, STEP_TIME = 0.36;
+const SKY = { top: '#5aaeea', bottom: '#bfe6fb', fog: 0x9fd4f5 };
+const COLORS = { reach: 0xffffff, cross: 0x7ee8ff, goal: 0xffcc33 };
+const HERO_HEIGHT = 1.05;  // in tiles; reads well from above
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -151,13 +170,13 @@ const state = {
   view: { x: 0, y: 0 },            // touch mode: how far you've dragged the viewpoint (m)
   locked: null,                    // eye position frozen by "Lock view"
   blocks: [],
-  at: 0,                           // block the explorer stands on
+  at: 0,                           // island the hero stands on
   walk: null,                      // current step: { from, to, t, back }
   path: [],                        // steps still to take
   lastProgress: 0,
   stuckShown: false,
 };
-// Handy when debugging from the console: sightline.state, and where block i is on screen.
+// Handy when debugging from the console: sightline.state, and where island i is on screen.
 window.sightline = {
   state,
   screenOf: i => { const p = project(state.blocks[i], gameEye()); return { x: innerWidth / 2 + p.x / M, y: innerHeight / 2 - p.y / M }; },
@@ -191,29 +210,36 @@ const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true, powe
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-renderer.toneMapping = THREE.NeutralToneMapping;   // keeps light tops from blowing out
+renderer.toneMapping = THREE.NeutralToneMapping;
 const camera = new THREE.PerspectiveCamera();
-const envMap = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0b0e14);
-scene.fog = new THREE.Fog(0x0b0e14, 0.34, 0.75);
-scene.environment = envMap;
+scene.background = (() => {           // a soft vertical sky gradient behind everything
+  const c = document.createElement('canvas'); c.width = 2; c.height = 256;
+  const g = c.getContext('2d'), grd = g.createLinearGradient(0, 0, 0, 256);
+  grd.addColorStop(0, SKY.top); grd.addColorStop(1, SKY.bottom);
+  g.fillStyle = grd; g.fillRect(0, 0, 2, 256);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+})();
+scene.fog = new THREE.Fog(SKY.fog, 0.45, 2.4);   // far things fade into the sky
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
 scene.environmentIntensity = 0.3;
 
-const sun = new THREE.DirectionalLight(0xffffff, 1.8);
-sun.position.set(0.03, 0.06, 0.6);
+const sun = new THREE.DirectionalLight(0xfff3dc, 2.3);
+sun.position.set(0.04, 0.07, 0.6);
 sun.target.position.set(0, 0, -0.07);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -0.1, right: 0.1, top: 0.15, bottom: -0.15, near: 0.3, far: 1.1 });
 sun.shadow.bias = -0.0004;
 sun.shadow.normalBias = 0.0002;
-scene.add(sun, sun.target, new THREE.AmbientLight(0xffffff, 0.45));
+const skyLight = new THREE.HemisphereLight(0xe2f3ff, 0x7c98b8, 1.1);
+skyLight.position.set(0, 0, 1);       // "up" is toward you
+scene.add(sun, sun.target, skyLight);
 
 let screenW = 0.0712, screenH = 0.1544, tile = screenW / 6;
-const room = new THREE.Group(), world = new THREE.Group();
-scene.add(room, world);
+const world = new THREE.Group(), cloudLayer = new THREE.Group();
+scene.add(world, cloudLayer);
 
 function updateProjection(e) {
   const s = NEAR / Math.max(e.z, 0.01);
@@ -223,95 +249,129 @@ function updateProjection(e) {
   camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
 }
 
-function gridTexture(bg, line) {
-  const c = document.createElement('canvas'); c.width = c.height = 128;
+// ---------------------------------------------------------------------------
+// Clouds far below: soft sprites painted in code, drifting on the wind.
+// ---------------------------------------------------------------------------
+function cloudTexture(seed, wispy) {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 256;
   const g = c.getContext('2d');
-  g.fillStyle = bg; g.fillRect(0, 0, 128, 128);
-  g.fillStyle = line; g.fillRect(0, 0, 1.5, 128); g.fillRect(126.5, 0, 1.5, 128); g.fillRect(0, 0, 128, 1.5); g.fillRect(0, 126.5, 128, 1.5);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.anisotropy = renderer.capabilities.getMaxAnisotropy();
-  return t;
-}
-const floorGrid = gridTexture('#10151f', '#26334d');
-
-// The world floats over a distant grid floor that catches shadows and fades into the fog.
-// It's much bigger than the screen so you never see its edge, whichever way you lean.
-function buildRoom() {
-  room.clear();
-  const size = 0.6;
-  const map = floorGrid.clone();
-  map.needsUpdate = true;
-  map.repeat.set(size / tile, size / tile);
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshStandardMaterial({ map, roughness: 1 }));
-  floor.position.z = -FLOOR;
-  floor.receiveShadow = true;
-  room.add(floor);
-}
-
-// ---------------------------------------------------------------------------
-// Level objects
-// ---------------------------------------------------------------------------
-let blockViews = [], goalRing = null;
-const explorer = makeExplorer();
-scene.add(explorer);
-
-function makeExplorer() {
-  const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 24),
-    new THREE.MeshStandardMaterial({ color: COLORS.explorer, roughness: 0.45 }));
-  body.castShadow = true;
-  g.add(body);
-  const white = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3 });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x1a1a22, roughness: 0.3 });
-  for (const side of [-1, 1]) {      // two eyes on the front (+y) of the body
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.27, 16, 12), white);
-    eye.position.set(side * 0.38, 0.8, 0.38);
-    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 10), dark);
-    pupil.position.set(side * 0.4, 1.0, 0.44);
-    g.add(eye, pupil);
+  let s = seed;
+  const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < (wispy ? 16 : 10); i++) {
+    const x = 100 + rnd() * 312, y = 128 + (rnd() - 0.5) * (wispy ? 40 : 70);
+    const rx = (wispy ? 80 : 55) + rnd() * 70, squash = wispy ? 0.22 + rnd() * 0.1 : 0.65 + rnd() * 0.2;
+    g.save(); g.translate(x, y); g.scale(1, squash);
+    const grd = g.createRadialGradient(0, 0, 0, 0, 0, rx);
+    grd.addColorStop(0, 'rgba(255,255,255,0.85)'); grd.addColorStop(0.55, 'rgba(255,255,255,0.45)'); grd.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grd; g.beginPath(); g.arc(0, 0, rx, 0, Math.PI * 2); g.fill(); g.restore();
   }
-  return g;
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
-const explorerRadius = b => b.half * 0.36;   // the same on-screen size on every layer
+const cloudTextures = [cloudTexture(11, true), cloudTexture(29, true), cloudTexture(47, false), cloudTexture(83, true)];
+const clouds = [];
+function buildClouds() {
+  cloudLayer.clear(); clouds.length = 0;
+  let s = 7;
+  const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 34; i++) {
+    const depth = 0.17 + Math.pow(rnd(), 1.3) * 1.25;                 // 17 cm to 1.4 m below the glass
+    const spanX = 0.12 + depth * 0.38, spanY = 0.2 + depth * 0.55;
+    const width = 0.05 + depth * (0.18 + rnd() * 0.12);
+    const mat = new THREE.MeshBasicMaterial({ map: cloudTextures[i % cloudTextures.length], transparent: true,
+      opacity: 0.5 + rnd() * 0.4, depthWrite: false });
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(width, width / 2), mat);
+    m.position.set((rnd() * 2 - 1) * spanX, (rnd() * 2 - 1) * spanY, -depth);
+    m.rotation.z = (rnd() - 0.5) * 0.3;
+    m.renderOrder = -Math.round(depth * 1000);                       // far clouds draw first
+    cloudLayer.add(m);
+    clouds.push({ m, spanX, speed: (0.003 + rnd() * 0.003) * (1.2 - depth * 0.4) });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Models from Blender: grass islands and the caped hero
+// ---------------------------------------------------------------------------
+const loader = new GLTFLoader();
+const assets = { islands: null, hero: null };
+let islandViews = [], goalRing = null;
+const hero = { root: new THREE.Group(), mixer: null, run: null, idle: null, running: false };
+scene.add(hero.root);
+
+const loaded = Promise.all([
+  loader.loadAsync('assets/islands.glb').then(g => { assets.islands = ['island_a', 'island_b', 'island_c'].map(n => g.scene.getObjectByName(n)); }),
+  loader.loadAsync('assets/hero.glb').then(g => {
+    const model = g.scene;
+    model.rotation.x = Math.PI / 2;      // Blender's up becomes "toward you"
+    model.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
+    hero.root.add(model);
+    hero.mixer = new THREE.AnimationMixer(model);
+    const clip = name => g.animations.find(a => a.name === name);
+    hero.run = hero.mixer.clipAction(clip('Run'));
+    hero.idle = hero.mixer.clipAction(clip('Idle'));
+    hero.idle.play();
+  }),
+]).then(() => { $('loading').hidden = true; buildLevel(); })
+  .catch(err => { $('loading').textContent = 'The islands couldn\'t load. Check your connection and reload.'; console.error(err); });
+
+function setRunning(on) {
+  if (!hero.mixer || hero.running === on) return;
+  hero.running = on;
+  const [from, to] = on ? [hero.idle, hero.run] : [hero.run, hero.idle];
+  to.reset().setEffectiveWeight(1).fadeIn(0.15).play();
+  from.fadeOut(0.15);
+}
+
+// How deep layers look a little hazier: blend the grass toward the sky.
+const LAYER_TINT = [0, 0.12, 0.24];
+const skyTint = new THREE.Color(SKY.fog);
 
 function buildLevel() {
+  if (!assets.islands) return;
   const level = LEVELS[state.level];
   state.blocks = buildWorld(level, tile, state.neutral);
   world.clear();
-  blockViews = state.blocks.map(b => {
-    const isGoal = b.index === level.goal;
-    const color = new THREE.Color(isGoal ? COLORS.goal : COLORS.layers[b.layer]);
-    const top = new THREE.MeshStandardMaterial({ color, roughness: 0.7 });
-    const side = new THREE.MeshStandardMaterial({ color: color.clone().multiplyScalar(0.5), roughness: 0.85 });
-    const geo = new THREE.BoxGeometry(b.half * 2, b.half * 2, BLOCK_THICKNESS);
-    const mesh = new THREE.Mesh(geo, [side, side, side, side, top, side]);
-    mesh.position.set(b.x, b.y, -b.depth - BLOCK_THICKNESS / 2);
-    mesh.castShadow = mesh.receiveShadow = true;
-    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo),
-      new THREE.LineBasicMaterial({ color: 0x0b0e14, transparent: true, opacity: 0.4 }));
-    mesh.add(edges);
-    // A ring that appears when the explorer can walk here.
-    const ring = new THREE.Mesh(new THREE.RingGeometry(b.half * 0.3, b.half * 0.4, 40),
+  islandViews = state.blocks.map(b => {
+    const size = b.half * 2;
+    const holder = new THREE.Group();
+    holder.position.set(b.x, b.y, -b.depth);
+    holder.scale.setScalar(size);
+    holder.rotation.z = (b.index * 7 % 4) * Math.PI / 2;            // vary which side the flowers face
+    const island = assets.islands[(b.index * 5 + b.layer) % 3].clone();
+    island.position.set(0, 0, 0);
+    island.rotation.set(Math.PI / 2, 0, 0);
+    let grass = null;
+    island.traverse(o => {
+      if (!o.isMesh) return;
+      o.castShadow = o.receiveShadow = true;
+      if (o.material.name === 'grass') {           // each island gets its own grass so it can glow
+        o.material = o.material.clone();
+        o.material.color.lerp(skyTint, LAYER_TINT[b.layer]);
+        grass = o.material;
+      }
+    });
+    holder.add(island);
+    // A ring that appears when the hero can run here.
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.2, 0.27, 40),
       new THREE.MeshBasicMaterial({ color: COLORS.reach, transparent: true, opacity: 0, depthWrite: false }));
-    ring.position.set(b.x, b.y, -b.depth + 0.0004);
-    world.add(mesh, ring);
-    return { top, ring };
+    ring.position.z = 0.004;
+    holder.add(ring);
+    world.add(holder);
+    return { grass, ring };
   });
   const g = state.blocks[level.goal];
-  goalRing = new THREE.Mesh(new THREE.TorusGeometry(g.half * 0.62, g.half * 0.06, 12, 64),
-    new THREE.MeshStandardMaterial({ color: COLORS.goal, emissive: COLORS.goal, emissiveIntensity: 0.7, roughness: 0.3, metalness: 0.4 }));
-  goalRing.position.set(g.x, g.y, -g.depth + 0.004);
+  goalRing = new THREE.Mesh(new THREE.TorusGeometry(g.half * 0.62, g.half * 0.07, 14, 64),
+    new THREE.MeshStandardMaterial({ color: COLORS.goal, emissive: COLORS.goal, emissiveIntensity: 0.55, roughness: 0.25, metalness: 0.5 }));
+  goalRing.position.set(g.x, g.y, -g.depth + g.half * 0.5);
   goalRing.castShadow = true;
   world.add(goalRing);
-  placeExplorer(state.blocks[state.at]);
+  placeHero(state.blocks[state.at]);
 }
 
-function placeExplorer(b) {
-  const r = explorerRadius(b);
-  explorer.scale.setScalar(r);
-  explorer.position.set(b.x, b.y, -b.depth + r);
+const heroScale = b => b.half * 2 * HERO_HEIGHT;   // the same on-screen size on every layer
+function placeHero(b) {
+  if (!b) return;
+  hero.root.scale.setScalar(heroScale(b));
+  hero.root.position.set(b.x, b.y, -b.depth);
 }
 
 function startLevel() {
@@ -319,7 +379,8 @@ function startLevel() {
   state.walk = null; state.path = []; state.locked = null;
   $('lock').setAttribute('aria-pressed', 'false'); $('lock').textContent = 'Lock view';
   buildLevel();
-  explorer.rotation.z = 0;
+  hero.root.rotation.z = 0;
+  setRunning(false);
   state.phase = 'play';
   state.lastProgress = performance.now();
   state.stuckShown = false;
@@ -334,8 +395,8 @@ function startLevel() {
 function resize() {
   renderer.setSize(innerWidth, innerHeight);
   screenW = innerWidth * M; screenH = innerHeight * M; tile = screenW / 6;
-  buildRoom();
   state.walk = null; state.path = [];
+  buildClouds();
   buildLevel();
 }
 let resizeTimer;
@@ -343,53 +404,55 @@ addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setT
 resize();
 
 // ---------------------------------------------------------------------------
-// Walking
+// Running between islands
 // ---------------------------------------------------------------------------
 function stepTo(to) {
   state.walk = { from: state.at, to, t: 0, back: false };
   const a = state.blocks[state.at], b = state.blocks[to];
-  explorer.rotation.z = Math.atan2(b.y - a.y, b.x - a.x) - Math.PI / 2;   // face the way we're going
+  hero.root.rotation.z = Math.atan2(b.y - a.y, b.x - a.x) - Math.PI / 2;   // face the way we're going
+  setRunning(true);
 }
 
 function updateWalk(dt, eye) {
   const w = state.walk;
   if (!w) return;
   const A = state.blocks[w.from], B = state.blocks[w.to];
-  // Crossing between heights only works while the blocks still look connected.
+  // Crossing between heights only works while the islands still look connected.
   if (A.layer !== B.layer && !w.back && w.t < 0.5 && !touching(A, B, eye)) {
     w.back = true;
     state.path = [];
-    say(state.input === 'touch' ? 'Keep the view still while the explorer crosses.' : 'Hold steady while the explorer crosses!', 3000, true);
+    hero.root.rotation.z += Math.PI;                 // turn and run back
+    say(state.input === 'touch' ? 'Keep the view still while the hero crosses.' : 'Hold steady while the hero crosses!', 3000, true);
   }
   w.t += (w.back ? -1 : 1) * dt / STEP_TIME;
-  if (w.back && w.t <= 0) { state.walk = null; placeExplorer(A); return; }
+  if (w.back && w.t <= 0) { state.walk = null; placeHero(A); setRunning(false); return; }
   if (!w.back && w.t >= 1) { state.walk = null; arrive(w.to, eye); return; }
 
-  // Move along the straight line you see on screen, easing between the two heights.
+  // Run along the straight line you see on screen, easing between the two heights.
   const t = w.t, pa = project(A, eye), pb = project(B, eye);
   const depth = A.depth + (B.depth - A.depth) * t;
-  const r = explorerRadius(A) + (explorerRadius(B) - explorerRadius(A)) * t;
   const p = unproject(pa.x + (pb.x - pa.x) * t, pa.y + (pb.y - pa.y) * t, depth, eye);
-  explorer.scale.setScalar(r);
-  explorer.position.set(p.x, p.y, -depth + r + Math.sin(Math.PI * t) * r * 0.7);
+  hero.root.scale.setScalar(heroScale(A) + (heroScale(B) - heroScale(A)) * t);
+  hero.root.position.set(p.x, p.y, -depth);
 }
 
 function arrive(index, eye) {
   state.at = index;
-  placeExplorer(state.blocks[index]);
+  placeHero(state.blocks[index]);
   state.lastProgress = performance.now();
-  if (index === LEVELS[state.level].goal) return complete();
+  if (index === LEVELS[state.level].goal) { setRunning(false); return complete(); }
   const next = state.path.shift();
-  if (next === undefined) return;
-  if (touching(state.blocks[index], state.blocks[next], eye)) stepTo(next);
-  else { state.path = []; say('The path slipped out of line. Line it up again and tap.', 3000, true); }
+  if (next !== undefined && touching(state.blocks[index], state.blocks[next], eye)) { stepTo(next); return; }
+  if (next !== undefined) say('The path slipped out of line. Line it up again and tap.', 3000, true);
+  state.path = [];
+  setRunning(false);
 }
 
 function complete() {
   state.phase = 'done';
   state.locked = null;
   const last = state.level === LEVELS.length - 1;
-  $('doneTitle').textContent = last ? 'You finished the prototype' : 'Level complete';
+  $('doneTitle').textContent = last ? 'You finished the prototype!' : 'Level complete!';
   $('doneText').textContent = last
     ? 'That\'s every level so far. Play again, or tweak the settings to see how it feels.'
     : `Next: ${LEVELS[state.level + 1].name}.`;
@@ -401,11 +464,11 @@ function complete() {
 }
 
 // ---------------------------------------------------------------------------
-// Input: tap a block to walk; in touch mode, drag to move your viewpoint.
+// Input: tap an island to run there; in touch mode, drag to move your viewpoint.
 // ---------------------------------------------------------------------------
 function onTap(cx, cy) {
   if (!$('panel').hidden) { togglePanel(false); return; }
-  if (state.phase !== 'play' || state.walk) return;
+  if (state.phase !== 'play' || state.walk || !state.blocks.length) return;
   const eye = gameEye();
   const sx = (cx - innerWidth / 2) * M, sy = -(cy - innerHeight / 2) * M;
   const hit = state.blocks
@@ -416,11 +479,11 @@ function onTap(cx, cy) {
   const path = findPath(state.blocks, state.at, hit.index, eye);
   if (path) { state.path = path; stepTo(state.path.shift()); return; }
 
-  // Not reachable: suggest the head move that would connect it to where the explorer can get.
+  // Not reachable: suggest the head move that would connect it to where the hero can get.
   const reachable = [state.at, ...state.blocks.filter(b => findPath(state.blocks, state.at, b.index, eye)).map(b => b.index)];
   const dir = reachable.map(i => headHint(state.blocks[i], hit, eye)).find(Boolean);
   const verb = state.input === 'touch' ? 'Drag' : 'Move your head';
-  say(dir ? `Not connected yet. ${verb} ${dir} to line it up.` : 'That block isn\'t connected to anything you can reach.', 3500, true);
+  say(dir ? `Not connected yet. ${verb} ${dir} to line it up.` : 'That island isn\'t connected to anything you can reach.', 3500, true);
 }
 
 let down = null;
@@ -455,9 +518,10 @@ $('recenter').addEventListener('click', () => {
   state.neutral = { ...rawEye() };
   state.view = { x: 0, y: 0 };
   state.walk = null; state.path = []; state.locked = null;
+  setRunning(false);
   buildLevel();
   togglePanel(false);
-  say('Re-centered: the layers line up from here.', 2500);
+  say('Re-centered: the islands line up from here.', 2500);
 });
 $('next').addEventListener('click', () => {
   state.level = (state.level + 1) % LEVELS.length;
@@ -465,11 +529,12 @@ $('next').addEventListener('click', () => {
   startLevel();
 });
 
-function useTouch() {
+async function useTouch() {
+  await loaded;
   state.input = 'touch';
   state.neutral = { x: 0, y: 0, z: 0.32 };
   startLevel();
-  say('Drag to move your viewpoint. Tap a block to walk.', 5000);
+  say('Drag to move your viewpoint. Tap an island to run.', 5000);
 }
 $('touch').addEventListener('click', useTouch);
 $('go').addEventListener('click', async () => {
@@ -478,10 +543,11 @@ $('go').addEventListener('click', async () => {
   try {
     await tracker.start();
   } catch (err) {
-    useTouch();
+    await useTouch();
     say(`${err.message} Using touch for now: drag to look around.`, 9000, true);
     return;
   }
+  await loaded;
   state.phase = 'calibrate';
   $('calibrate').hidden = false;
   say('');
@@ -532,24 +598,27 @@ function frame(now) {
     }
   }
 
-  // Rings on the blocks you can walk to right now; cross-height links glow.
+  // Rings on the islands you can run to right now; cross-height links glow.
   const reach = state.phase === 'play' && !state.walk ? new Set(neighbours(state.blocks, state.at, eye)) : new Set();
   const pulse = 0.5 + 0.5 * Math.sin(secs * 5);
-  blockViews.forEach(({ top, ring }, i) => {
+  islandViews.forEach(({ grass, ring }, i) => {
     const on = reach.has(i), cross = on && state.blocks[i].layer !== state.blocks[state.at].layer;
-    ring.material.opacity = on ? 0.55 + 0.35 * pulse : 0;
+    ring.material.opacity = on ? 0.6 + 0.35 * pulse : 0;
     ring.material.color.setHex(cross ? COLORS.cross : COLORS.reach);
-    top.emissive.setHex(cross ? COLORS.glow : 0x000000);
-    top.emissiveIntensity = cross ? 0.25 + 0.3 * pulse : 0;
+    if (grass) {
+      grass.emissive.setHex(cross ? COLORS.cross : 0x000000);
+      grass.emissiveIntensity = cross ? 0.2 + 0.25 * pulse : 0;
+    }
   });
   if (goalRing && !still) {
     goalRing.rotation.z += dt * 0.8;
     goalRing.scale.setScalar(1 + 0.06 * Math.sin(secs * 2.4));
   }
-  if (!state.walk && !still) {           // a little idle breathing
-    const b = state.blocks[state.at], r = explorerRadius(b);
-    explorer.position.z = -b.depth + r + Math.abs(Math.sin(secs * 2)) * r * 0.08;
+  if (!still) for (const c of clouds) {
+    c.m.position.x += c.speed * dt;
+    if (c.m.position.x > c.spanX) c.m.position.x = -c.spanX;
   }
+  hero.mixer?.update(still ? 0 : dt);
 
   renderer.render(scene, camera);
 
@@ -564,9 +633,10 @@ requestAnimationFrame(frame);
 
 // Debug shortcuts: ?touch starts in touch mode, &view=x,y (cm) sets the viewpoint.
 if (params.has('touch')) {
-  useTouch();
-  const [vx, vy] = (params.get('view') || '0,0').split(',').map(Number);
-  state.view = { x: (vx || 0) / 100, y: (vy || 0) / 100 };
+  useTouch().then(() => {
+    const [vx, vy] = (params.get('view') || '0,0').split(',').map(Number);
+    state.view = { x: (vx || 0) / 100, y: (vy || 0) / 100 };
+  });
 }
 </script>
 </body>
