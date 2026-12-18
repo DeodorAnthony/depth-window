@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Depth window</title>
-<meta name="claude:search" content="A head-tracked 3D window demo for phones. The front camera follows your eyes and redraws a glowing grid box with floating targets so the screen looks like a window into a deep space behind the glass. Without a camera you drag a finger to look around. Similar to Johnny Lee's Wii head-tracking demo and off-axis parallax displays.">
+<meta name="claude:search" content="A head-tracked 3D window demo for phones. The front camera follows your eyes and redraws a glowing grid box with floating targets, a corndog, a corkscrew and an olive so the screen looks like a window into a deep space behind the glass. Without a camera you drag a finger to look around. Similar to Johnny Lee's Wii head-tracking demo and off-axis parallax displays.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -78,11 +78,15 @@ label{flex:1}
 </div>
 
 <script type="importmap">
-{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
 </script>
 
 <script type="module">
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 // ---------------------------------------------------------------------------
 // Physical constants (iPhone 15 Pro Max). Scene units are meters.
@@ -159,7 +163,11 @@ function canvasCentreBelowCamera() {
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 const camera = new THREE.PerspectiveCamera();
-let scene, screenW = 0.0712, screenH = 0.1544, dust, spinner;
+let scene, screenW = 0.0712, screenH = 0.1544, dust;
+let animated = [];   // per-frame motion: functions of (dt, seconds)
+
+// Soft studio reflections, so metal and glossy things look real. Made once.
+const envMap = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
 
 // The camera sits at the eye and never rotates; only the frustum skews.
 function updateProjection(p) {
@@ -213,6 +221,9 @@ function buildScene() {
   scene = new THREE.Scene();
   scene.background = new THREE.Color(0x000000);
   scene.fog = new THREE.Fog(0x000000, 0.32, 0.8);
+  scene.environment = envMap;
+  scene.environmentIntensity = 0.8;
+  animated = [];
 
   const wall = (pw, ph, tx, ty, pos, rot) => {
     const map = gridTexture.clone(); map.needsUpdate = true; map.repeat.set(tx, ty);
@@ -244,7 +255,7 @@ function buildScene() {
     });
 
   // A spinning ring, lit.
-  spinner = new THREE.Mesh(
+  const spinner = new THREE.Mesh(
     new THREE.TorusGeometry(0.011, 0.0035, 32, 96),
     new THREE.MeshStandardMaterial({ color: 0xff6b29, roughness: 0.32, metalness: 0.1 })
   );
@@ -253,9 +264,18 @@ function buildScene() {
   holder.rotation.set(0, 0.5, 0.3);
   holder.add(spinner);
   scene.add(holder);
+  animated.push(dt => { spinner.rotation.x += dt * 0.8; });
+
+  // The snack bar.
+  addCorndog(w, h);
+  addCorkscrew(w, h);
+  addOlive(w, h);
+
   const key = new THREE.PointLight(0xffffff, 2.2, 0, 0);
   key.position.set(0.02, h * 0.45, 0.05);
-  scene.add(key, new THREE.AmbientLight(0xffffff, 0.45));
+  const fill = new THREE.DirectionalLight(0xffffff, 1.1);
+  fill.position.set(-0.15, 0.1, 0.3);
+  scene.add(key, fill, new THREE.AmbientLight(0xffffff, 0.45));
 
   // Floating dust inside the box.
   const n = 160, pos = new Float32Array(n * 3), vel = new Float32Array(n * 3);
@@ -271,6 +291,117 @@ function buildScene() {
   }));
   dust.userData = { vel, w, h, d };
   scene.add(dust);
+}
+
+// --- snack bar objects, built from simple shapes (sizes in meters) ---
+
+// A corndog: lumpy golden batter, the hot dog peeking out, a mustard zigzag and a stick.
+function addCorndog(w, h) {
+  const r = 0.005, len = 0.024;
+  const dog = new THREE.Group();
+
+  const batter = new THREE.CapsuleGeometry(r, len, 12, 32);
+  const p = batter.attributes.position, n = batter.attributes.normal;
+  const gold = new THREE.Color(0xe0a447), toast = new THREE.Color(0x9c5a1e), c = new THREE.Color(), colors = [];
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const lump = Math.sin(x * 1500 + y * 400) * Math.sin(y * 900 + z * 1300) * 0.00025;
+    p.setXYZ(i, x + n.getX(i) * lump, y + n.getY(i) * lump, z + n.getZ(i) * lump);
+    const patch = 0.5 + 0.5 * Math.sin(x * 2100 + 1.7) * Math.sin(y * 600 + z * 1900 + 0.4);
+    c.copy(gold).lerp(toast, patch * 0.7);
+    colors.push(c.r, c.g, c.b);
+  }
+  batter.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  dog.add(new THREE.Mesh(batter, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 })));
+
+  const sausage = new THREE.Mesh(new THREE.SphereGeometry(r * 0.62, 20, 12),
+    new THREE.MeshStandardMaterial({ color: 0x9a3b22, roughness: 0.45 }));
+  sausage.position.y = len / 2 + r * 0.72;
+  dog.add(sausage);
+
+  const zigzag = [];
+  for (let i = 0; i <= 60; i++) {
+    const t = i / 60, x = Math.sin(t * Math.PI * 7) * r * 0.7;
+    zigzag.push(new THREE.Vector3(x, (t - 0.5) * len * 0.95, Math.sqrt(r * r - x * x) + 0.0002));
+  }
+  dog.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(zigzag), 240, 0.0008, 8),
+    new THREE.MeshStandardMaterial({ color: 0xf5c518, roughness: 0.35 })));
+
+  const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.0011, 0.0011, 0.03, 12),
+    new THREE.MeshStandardMaterial({ color: 0xe6cfa0, roughness: 0.85 }));
+  stick.position.y = -len / 2 - 0.012;
+  dog.add(stick);
+
+  const holder = new THREE.Group();
+  const baseY = 0.02 * h;
+  holder.position.set(0.22 * w, baseY, -0.07);
+  holder.rotation.z = 0.35;
+  holder.add(dog);
+  scene.add(holder);
+  animated.push((dt, t) => {
+    dog.rotation.y += dt * 0.5;                          // turns to show off the mustard
+    holder.position.y = baseY + Math.sin(t * 0.9) * 0.002;
+  });
+}
+
+// A wooden T-handle corkscrew with a chrome worm, turning as if screwing in.
+function addCorkscrew(w, h) {
+  const steel = new THREE.MeshStandardMaterial({ color: 0xe4e8ee, metalness: 1, roughness: 0.2 });
+  const coil = 0.0028, turns = 5, length = 0.022;
+  class Worm extends THREE.Curve {
+    getPoint(t, target = new THREE.Vector3()) {
+      const a = t * turns * Math.PI * 2, rr = coil * Math.min(1, t / 0.1);   // eases out from the shank
+      return target.set(Math.cos(a) * rr, -t * length, Math.sin(a) * rr);
+    }
+  }
+  const screw = new THREE.Group();
+  screw.add(new THREE.Mesh(new THREE.TubeGeometry(new Worm(), 300, 0.0007, 10), steel));
+
+  const shank = new THREE.Mesh(new THREE.CylinderGeometry(0.0009, 0.0009, 0.012, 12), steel);
+  shank.position.y = 0.006;
+  screw.add(shank);
+
+  const handle = new THREE.Mesh(new THREE.CapsuleGeometry(0.0024, 0.017, 8, 20),
+    new THREE.MeshStandardMaterial({ color: 0x6e3f22, roughness: 0.5 }));
+  handle.rotation.z = Math.PI / 2;
+  handle.position.y = 0.0138;
+  screw.add(handle);
+
+  const holder = new THREE.Group();
+  holder.position.set(-0.27 * w, -0.16 * h, -0.05);
+  holder.rotation.set(0.25, 0, 0.18);
+  holder.add(screw);
+  scene.add(holder);
+  animated.push(dt => { screw.rotation.y -= dt * 2.2; });
+}
+
+// A glossy green olive with a pimento, on a toothpick, floating in front of the glass.
+function addOlive(w, h) {
+  const snack = new THREE.Group();
+
+  const olive = new THREE.Mesh(new THREE.SphereGeometry(0.0062, 40, 28),
+    new THREE.MeshPhysicalMaterial({ color: 0x6f8f2a, roughness: 0.45, clearcoat: 1, clearcoatRoughness: 0.15 }));
+  olive.scale.set(1, 1.28, 1);
+  snack.add(olive);
+
+  const pimento = new THREE.Mesh(new THREE.SphereGeometry(0.0024, 20, 12),
+    new THREE.MeshStandardMaterial({ color: 0xd12a1f, roughness: 0.5 }));
+  pimento.scale.set(1, 0.55, 1);
+  pimento.position.y = 0.0062 * 1.28 - 0.0006;
+  snack.add(pimento);
+
+  const profile = [[0, -0.019], [0.0006, -0.015], [0.0006, 0.015], [0, 0.019]].map(([x, y]) => new THREE.Vector2(x, y));
+  const pick = new THREE.Mesh(new THREE.LatheGeometry(profile, 12),
+    new THREE.MeshStandardMaterial({ color: 0xe8d3a8, roughness: 0.85, side: THREE.DoubleSide }));
+  pick.rotation.z = 1.1;
+  snack.add(pick);
+
+  snack.position.set(-0.1 * w, 0.2 * h, 0.012);
+  scene.add(snack);
+  animated.push((dt, t) => {
+    snack.rotation.y += dt * 0.7;
+    snack.rotation.x = Math.sin(t * 0.8) * 0.35;
+  });
 }
 
 function resize() {
@@ -448,7 +579,7 @@ function frame(now) {
 
   updateProjection(new THREE.Vector3(eye.x * settings.boost, eye.y * settings.boost, eye.z));
 
-  if (!still) spinner.rotation.x += dt * 0.8;
+  if (!still) animated.forEach(step => step(dt, now / 1000));
   moveDust(still ? 0 : dt);
   renderer.render(scene, camera);
 
