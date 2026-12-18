@@ -12,13 +12,26 @@ import * as THREE from 'three';
 const _v = new THREE.Vector3(), _a = new THREE.Vector3(), _b = new THREE.Vector3();
 const _q = new THREE.Quaternion(), _pq = new THREE.Quaternion();
 const _inv = new THREE.Matrix4(), _m = new THREE.Matrix4();
+const _down = new THREE.Vector3(), _back = new THREE.Vector3(), _wq = new THREE.Quaternion();
+const _c = new THREE.Vector3(), _d = new THREE.Vector3(), _ab = new THREE.Vector3();
 
 export class Cloth {
   // root: the hero's outer object (its local frame is x right, y forward, z up, in hero units).
   // chains: arrays of bone names, top to tip. links: pairs of chain indices tied side by side.
   // collide(p): optional; nudges a point given in the root's local frame, returns true if it moved it.
-  constructor(root, chains, { links = [], gravity = 6, drag = 0.9, wind = 0, collide = null, iterations = 4 } = {}) {
+  // capsules: body parts the cloth can't pass through, each { from, to, r }: two bone names (or a
+  // bone name and a point in that bone's own frame, as [name, x, y, z]) and a radius in hero units.
+  // Cloth that ends up inside one is pushed out behind it (toward the root's -y, his back).
+  // Gravity pulls along the root's own -z, so a hero drawn leaning still has his cloak hang
+  // down his body.
+  constructor(root, chains, { links = [], gravity = 6, drag = 0.9, wind = 0, collide = null, capsules = [], iterations = 4 } = {}) {
     Object.assign(this, { root, links, gravity, drag, wind, collide, iterations });
+    const point = ref => {
+      const [name, ...xyz] = [].concat(ref);
+      return { bone: root.getObjectByName(name), at: new THREE.Vector3(...(xyz.length ? xyz : [0, 0, 0])) };
+    };
+    this.capsules = capsules.map(c => ({ a: point(c.from), b: point(c.to), r: c.r, wa: new THREE.Vector3(), wb: new THREE.Vector3() }))
+      .filter(c => c.a.bone && c.b.bone);
     this.chains = chains.map(names => {
       const bones = names.map(n => root.getObjectByName(n)).filter(Boolean);
       return { bones, rest: bones.map(b => b.quaternion.clone()), p: [], prev: [], len: [] };
@@ -73,6 +86,13 @@ export class Cloth {
     // Bones back to rest, so each chain's top follows the body as the animation moved it.
     this.restPose();
     _inv.copy(this.root.matrixWorld).invert();
+    this.root.getWorldQuaternion(_wq);
+    _down.set(0, 0, -1).applyQuaternion(_wq);
+    _back.set(0, -1, 0).applyQuaternion(_wq);
+    for (const c of this.capsules) {
+      c.wa.copy(c.a.at).applyMatrix4(c.a.bone.matrixWorld);
+      c.wb.copy(c.b.at).applyMatrix4(c.b.bone.matrixWorld);
+    }
 
     for (const ch of this.chains) {
       ch.bones[0].getWorldPosition(ch.p[0]);
@@ -82,7 +102,7 @@ export class Cloth {
         _v.subVectors(p, q).multiplyScalar(keep);
         q.copy(p);
         p.add(_v);
-        p.z -= fall;
+        p.addScaledVector(_down, fall);
         p.x += gust;
       }
     }
@@ -101,6 +121,10 @@ export class Cloth {
           if (this.collide(_a)) ch.p[i].copy(_a.applyMatrix4(this.root.matrixWorld));
         }
       }
+      for (const c of this.capsules) {
+        const R = c.r * s;
+        for (const ch of this.chains) for (let i = 1; i < ch.p.length; i++) this.pushOut(ch.p[i], c.wa, c.wb, R);
+      }
     }
 
     // Turn each bone so it points at the next particle down its chain.
@@ -118,6 +142,20 @@ export class Cloth {
       }
       ch.bones[0].updateWorldMatrix(false, true);
     }
+  }
+
+  // Push a particle out of the capsule a-b (radius R), always out the back: cloth caught in front of
+  // a leg or arm is put behind it, never through to the front of the body.
+  pushOut(p, a, b, R) {
+    _ab.subVectors(b, a);
+    const t = Math.max(0, Math.min(1, _d.subVectors(p, a).dot(_ab) / Math.max(_ab.lengthSq(), 1e-16)));
+    _c.copy(a).addScaledVector(_ab, t);
+    _d.subVectors(p, _c);
+    if (_d.lengthSq() >= R * R) return;
+    const front = _d.dot(_back);
+    if (front < 0) _d.addScaledVector(_back, -2 * front);      // in front of the bone: flip it behind
+    if (_d.lengthSq() < 1e-16) _d.copy(_back);
+    p.copy(_c).addScaledVector(_d.normalize(), R);
   }
 
   // Pull two particles back to `len` apart. A pinned first point (the chain's top) doesn't move.

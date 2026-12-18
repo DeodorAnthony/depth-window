@@ -1,0 +1,4 @@
+{
+  "about": "The game plays these level files in this order. Make and edit levels with the editor at /editor/.",
+  "levels": ["01-first-step.json", "02-up-and-over.json"]
+}

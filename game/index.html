@@ -9,6 +9,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="theme-color" content="#6db8ee">
+<link rel="icon" href="data:,">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -31,6 +32,7 @@ canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-actio
 .puff::before{content:"";position:absolute;z-index:-1;left:9%;right:9%;top:-15px;height:40px;pointer-events:none;
   background:radial-gradient(circle 17px at 12% 29px,#fff 96%,transparent),radial-gradient(circle 22px at 31% 28px,#fff 96%,transparent),
   radial-gradient(circle 25px at 50% 29px,#fff 96%,transparent),radial-gradient(circle 22px at 69% 28px,#fff 96%,transparent),radial-gradient(circle 17px at 88% 29px,#fff 96%,transparent)}
+.embed .ui:not(#bottom),.embed #bar,.embed #intro{display:none!important}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -111,7 +113,7 @@ label{flex:1}
     <div class="row"><label for="flip">Flip left and right</label><input id="flip" type="checkbox"></div>
     <div class="row"><label for="showStats">Show eye position</label><input id="showStats" type="checkbox"></div>
     <button class="quiet" id="recenter">Re-center from here</button>
-    <small><a href="../">Back to the depth window demo</a></small>
+    <small><a href="../editor/">Open the level editor</a> · <a href="../">Back to the depth window demo</a></small>
   </section>
 
   <nav class="puff" id="bar" hidden aria-label="Game controls">
@@ -132,7 +134,8 @@ label{flex:1}
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { LEVELS, buildWorld, project, unproject, touching, neighbours, findPath, headHint, alignment, seam, over } from './logic.js';
+import { buildWorld, project, unproject, touching, neighbours, findPath, headHint, alignment, seam, over } from './logic.js';
+import { loadLevels, decodeLevel, normalizeLevel } from './levels.js';
 import { Cloth } from './cloth.js';
 import { HeadTracker, metersPerPoint as M } from './tracker.js';
 
@@ -140,8 +143,20 @@ const NEAR = 0.02, FAR = 4, STEP_TIME = 0.36;
 const SKY = { top: '#5aaeea', bottom: '#bfe6fb', fog: 0x9fd4f5 };
 const COLORS = { reach: 0xffffff, cross: 0x7ee8ff, goal: 0xffcc33 };
 const HERO_HEIGHT = 1.05;  // in tiles; reads well from above
+// A storybook 3/4 view: everything leans a little toward the top of the screen, so you see the
+// fronts of the islands and the hero's face, not just their tops. Islands are sheared, not turned,
+// so their top faces stay exactly where the puzzle rules expect them.
+const LEAN = 0.85;                      // screen-up shift per unit of height
+const LEAN_ANGLE = Math.atan(LEAN);
+// Lower layers fade toward the sky: haze = HAZE.max * (1 - e^-(((depth - start) / scale)^1.5)).
+// About 1% on the high layer, 26% on the middle and 58% on the low one; deep ruins nearly vanish.
+const HAZE = { color: 0xa4d6f5, start: 0.008, scale: 0.085, max: 0.9 };
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
+// ?play=CODE plays one level sent from the editor; ?embed is the editor's live 3D preview.
+const EMBED = params.has('embed'), TESTING = EMBED || params.has('play');
+if (EMBED) document.documentElement.classList.add('embed');
+let LEVELS = [];
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // ---------------------------------------------------------------------------
@@ -166,7 +181,7 @@ for (const id of ['flip', 'showStats']) $(id).addEventListener('change', e => { 
 const state = {
   input: null,                     // 'camera' | 'touch'
   phase: 'intro',                  // intro | calibrate | play | done
-  level: Math.max(0, Math.min(LEVELS.length - 1, (+params.get('level') || 1) - 1)),
+  level: 0,
   neutral: { x: 0, y: 0, z: 0.32 },// eye position where every layer lines up
   view: { x: 0, y: 0 },            // touch mode: how far you've dragged the viewpoint (m)
   locked: null,                    // eye position frozen by "Lock view"
@@ -181,6 +196,7 @@ const state = {
 window.sightline = {
   state,
   get hero() { return hero; },
+  timeScale: 1,                    // slow motion for testing
   screenOf: i => { const p = project(state.blocks[i], gameEye()); return { x: innerWidth / 2 + p.x / M, y: innerHeight / 2 - p.y / M }; },
 };
 
@@ -297,27 +313,63 @@ const loader = new GLTFLoader();
 const RUIN_KINDS = ['rubble_a', 'rubble_b', 'rubble_c', 'pillar', 'pillar_short', 'arch', 'block'];
 const assets = { islands: null, ruins: null };
 let islandViews = [], goalRing = null, decorItems = [];
-const hero = { root: new THREE.Group(), mixer: null, run: null, idle: null, running: false, cloak: null, band: null };
+// hero.root: where he stands and how big he is; tilt: the 3/4 lean; face: which way he runs.
+const hero = { root: new THREE.Group(), tilt: new THREE.Group(), face: new THREE.Group(), heading: 0,
+  mixer: null, run: null, idle: null, running: false, cloak: null, band: null };
+hero.tilt.rotation.x = -LEAN_ANGLE;
+hero.root.add(hero.tilt); hero.tilt.add(hero.face);
 scene.add(hero.root);
 
-// A soft rim of warm sky light around every model's edges, for a clean, bright, storybook look.
-const RIM = { uRimColor: { value: new THREE.Color(0xfff4dc) }, uRim: { value: 0.16 } };
+// Shears a group so things above `z0` lean toward the top of the screen (and things below it
+// toward the bottom), leaving the plane at z0 untouched.
+function leaning(z0) {
+  const g = new THREE.Group();
+  g.matrixAutoUpdate = false;
+  g.matrix.set(1, 0, 0, 0, 0, 1, LEAN, -LEAN * z0, 0, 0, 1, 0, 0, 0, 0, 1);
+  return g;
+}
+
+// Every model gets two touches in its shader: a soft rim of warm sky light around its edges, for a
+// clean storybook look, and haze that grows with depth below the glass, so lower layers fade into
+// the sky. Glow (emissive) is kept clear of the haze so lined-up islands still shine.
+const LOOK = {
+  uRimColor: { value: new THREE.Color(0xfff4dc) }, uRim: { value: 0.16 },
+  uHazeColor: { value: new THREE.Color(HAZE.color) },
+  uHaze: { value: new THREE.Vector3(HAZE.start, HAZE.scale, HAZE.max) },
+  uHazeFix: { value: -1 },         // when 0 or more, use this haze instead of working it out
+};
+// The hero gets a lighter, smoothed haze of his own, so he never turns ghostly on a low island.
+const HERO_LOOK = { ...LOOK, uHazeFix: { value: 0 } };
+const hazeAt = depth => HAZE.max * (1 - Math.exp(-Math.pow(Math.max(depth - HAZE.start, 0) / HAZE.scale, 1.5)));
 const rimmed = new WeakSet();
-function addRim(material) {
+function addRim(material, look = LOOK) {
   if (!material || rimmed.has(material) || !material.isMeshStandardMaterial) return material;
   rimmed.add(material);
   material.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, RIM);
-    shader.fragmentShader = 'uniform vec3 uRimColor;\nuniform float uRim;\n' + shader.fragmentShader.replace('#include <opaque_fragment>',
+    Object.assign(shader.uniforms, look);
+    shader.vertexShader = 'varying float vHazeDepth;\n' + shader.vertexShader.replace('#include <project_vertex>',
+      '#include <project_vertex>\nvHazeDepth = -(modelMatrix * vec4(transformed, 1.0)).z;');
+    shader.fragmentShader = 'uniform vec3 uRimColor;\nuniform float uRim;\nuniform vec3 uHazeColor;\nuniform vec3 uHaze;\nuniform float uHazeFix;\nvarying float vHazeDepth;\n' +
+      shader.fragmentShader.replace('#include <opaque_fragment>',
       'float rimF = pow(1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0), 3.5);\n' +
-      'outgoingLight += uRimColor * rimF * uRim;\n#include <opaque_fragment>');
+      'outgoingLight += uRimColor * rimF * uRim;\n' +
+      'float hazeF = uHazeFix >= 0.0 ? uHazeFix : uHaze.z * (1.0 - exp(-pow(max(vHazeDepth - uHaze.x, 0.0) / uHaze.y, 1.5)));\n' +
+      'outgoingLight = mix(outgoingLight, uHazeColor, hazeF) + totalEmissiveRadiance * hazeF;\n#include <opaque_fragment>');
   };
-  material.customProgramCacheKey = () => 'rim';
+  material.customProgramCacheKey = () => look === LOOK ? 'look' : 'look-hero';
   return material;
 }
-const withRim = root => root.traverse(o => { if (o.isMesh) [].concat(o.material).forEach(addRim); });
+const withRim = (root, look) => root.traverse(o => { if (o.isMesh) [].concat(o.material).forEach(m => addRim(m, look)); });
+
+const levelsReady = (async () => {
+  if (EMBED) LEVELS = [normalizeLevel({ name: 'Preview', blocks: [[0, 0, 0], [0, 1, 0]], start: 0, goal: 1 })];
+  else if (params.has('play')) LEVELS = [decodeLevel(params.get('play'))];
+  else LEVELS = await loadLevels();
+  state.level = Math.max(0, Math.min(LEVELS.length - 1, (+params.get('level') || 1) - 1));
+})();
 
 const loaded = Promise.all([
+  levelsReady,
   loader.loadAsync('assets/islands.glb').then(g => {
     withRim(g.scene);
     assets.islands = ['island_a', 'island_b', 'island_c'].map(n => g.scene.getObjectByName(n));
@@ -329,9 +381,22 @@ const loaded = Promise.all([
   loader.loadAsync('assets/hero.glb').then(g => {
     const model = g.scene;
     model.rotation.x = Math.PI / 2;      // Blender's up becomes "toward you"
-    model.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
-    withRim(model);
-    hero.root.add(model);
+    // He's drawn after everything else, over a cleared depth buffer, so a nearer island can never
+    // cut into him or his cloak while he crosses between heights (he only ever stands on the
+    // island you see under his feet, so this is never wrong).
+    model.traverse(o => {
+      if (!o.isMesh) return;
+      o.castShadow = true; o.frustumCulled = false; o.renderOrder = 1000;
+      o.material = [].concat(o.material).map(m => Object.assign(m.clone(), { transparent: true, opacity: 1, depthWrite: true }));
+      if (o.material.length === 1) o.material = o.material[0];
+    });
+    withRim(model, HERO_LOOK);
+    hero.face.add(model);
+    const clearDepth = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(new Array(9).fill(0), 3)),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthTest: false, depthWrite: false }));
+    clearDepth.renderOrder = 999; clearDepth.frustumCulled = false;
+    clearDepth.onBeforeRender = r => r.clearDepth();
+    hero.root.add(clearDepth);
     hero.mixer = new THREE.AnimationMixer(model);
     const clip = name => g.animations.find(a => a.name === name);
     hero.run = hero.mixer.clipAction(clip('Run'));
@@ -339,19 +404,30 @@ const loaded = Promise.all([
     hero.idle.play();
     // Cloth: the cloak hangs on three chains tied side by side; the headband tails on one more.
     const chain = side => [1, 2, 3, 4].map(k => `cloak_${side}_${k}`).concat(`cloak_${side}_tip`);
-    hero.cloak = new Cloth(hero.root, ['L', 'C', 'R'].map(chain), {
+    hero.cloak = new Cloth(hero.face, ['L', 'C', 'R'].map(chain), {
       links: [[0, 1], [1, 2]], gravity: 6, drag: 0.9, wind: 0.5,
-      collide: p => {                     // stay behind his back and legs, and off the ground
+      collide: p => {                     // stay behind his back and sword, and off the ground
         let moved = false;
-        if (p.z < 0.52 && p.y > -0.12) { p.y = -0.12; moved = true; }
+        if (p.z < 0.56 && p.z > 0.24 && p.y > -0.135) { p.y = -0.135; moved = true; }
         if (p.z < 0.03) { p.z = 0.03; moved = true; }
         return moved;
       },
+      capsules: [                         // and outside his body, legs and arms as they swing
+        { from: 'hips', to: 'head', r: 0.135 },
+        { from: 'thigh_L', to: 'shin_L', r: 0.07 }, { from: 'shin_L', to: ['shin_L', 0, 0.17, 0], r: 0.075 },
+        { from: 'thigh_R', to: 'shin_R', r: 0.07 }, { from: 'shin_R', to: ['shin_R', 0, 0.17, 0], r: 0.075 },
+        { from: 'arm_L', to: ['arm_L', 0, 0.26, 0], r: 0.06 }, { from: 'arm_R', to: ['arm_R', 0, 0.26, 0], r: 0.06 },
+      ],
     });
-    hero.band = new Cloth(hero.root, [['band_1', 'band_2', 'band_3', 'band_tip']], { gravity: 3.5, drag: 0.88, wind: 1.2 });
+    hero.band = new Cloth(hero.face, [['band_1', 'band_2', 'band_3', 'band_tip']], { gravity: 3.5, drag: 0.88, wind: 1.2,
+      capsules: [{ from: 'head', to: ['head', 0, 0.2, 0], r: 0.19 }] });
   }),
 ]).then(() => { $('loading').hidden = true; buildLevel(); })
-  .catch(err => { $('loading').textContent = 'The islands couldn\'t load. Check your connection and reload.'; console.error(err); });
+  .catch(err => {
+    $('loading').textContent = params.has('play') ? 'That level link looks broken. Copy it from the editor again.'
+      : 'The islands couldn\'t load. Check your connection and reload.';
+    console.error(err);
+  });
 
 function setRunning(on) {
   if (!hero.mixer || hero.running === on) return;
@@ -361,12 +437,8 @@ function setRunning(on) {
   from.fadeOut(0.15);
 }
 
-// How deep layers look a little hazier: blend the grass toward the sky.
-const LAYER_TINT = [0, 0.12, 0.24];
-const skyTint = new THREE.Color(SKY.fog);
-
 function buildLevel() {
-  if (!assets.islands) return;
+  if (!assets.islands || !LEVELS.length) return;
   const level = LEVELS[state.level];
   state.blocks = buildWorld(level, tile, state.neutral);
   world.clear();
@@ -385,7 +457,6 @@ function buildLevel() {
       o.castShadow = o.receiveShadow = true;
       if (o.material.name === 't_grass_top') {     // each island gets its own grass so it can glow
         o.material = addRim(o.material.clone());
-        o.material.color.lerp(skyTint, LAYER_TINT[b.layer]);
         grass = o.material;
       }
     });
@@ -395,15 +466,20 @@ function buildLevel() {
       new THREE.MeshBasicMaterial({ color: COLORS.reach, transparent: true, opacity: 0, depthWrite: false }));
     ring.position.z = 0.004;
     holder.add(ring);
-    world.add(holder);
-    return { grass, ring };
+    const lean = leaning(-b.depth);
+    lean.add(holder);
+    world.add(lean);
+    return { grass, ring, lean };
   });
   const g = state.blocks[level.goal];
-  goalRing = new THREE.Mesh(new THREE.TorusGeometry(g.half * 0.62, g.half * 0.07, 14, 64),
-    new THREE.MeshStandardMaterial({ color: COLORS.goal, emissive: COLORS.goal, emissiveIntensity: 0.55, roughness: 0.25, metalness: 0.5 }));
-  goalRing.position.set(g.x, g.y, -g.depth + g.half * 0.5);
-  goalRing.castShadow = true;
-  world.add(goalRing);
+  goalRing = null;
+  if (g) {                                         // the editor may send a level with no goal yet
+    goalRing = new THREE.Mesh(new THREE.TorusGeometry(g.half * 0.62, g.half * 0.07, 14, 64),
+      addRim(new THREE.MeshStandardMaterial({ color: COLORS.goal, emissive: COLORS.goal, emissiveIntensity: 0.55, roughness: 0.25, metalness: 0.5 })));
+    goalRing.position.set(g.x, g.y, -g.depth + g.half * 0.5);
+    goalRing.castShadow = true;
+    islandViews[level.goal].lean.add(goalRing);
+  }
   placeHero(state.blocks[state.at], false);
   for (const m of glows.values()) fx.remove(m);
   glows.clear();
@@ -444,7 +520,8 @@ function buildDecor() {
     if (kind === 'rubble_b' || kind === 'block') spin.rotation.set((rnd() - 0.5) * 0.6, (rnd() - 0.5) * 0.6, rnd() * 6.28);
     else if (kind.startsWith('rubble')) spin.rotation.set(rnd() * 6.28, rnd() * 6.28, rnd() * 6.28);
     else spin.rotation.set(Math.PI / 2 + (rnd() - 0.5) * 0.8, (rnd() - 0.5) * 0.8, rnd() * 6.28);   // lie columns over
-    spin.add(piece); holder.add(spin); decor.add(holder);
+    const lean = leaning(-depth);
+    spin.add(piece); holder.add(spin); lean.add(holder); decor.add(lean);
     placed.push({ sx, sy, depth, half });
     decorItems.push({ holder, spin, baseZ: -depth, phase: rnd() * 6.28, bob: (tile / k) * 0.06, turn: (rnd() - 0.5) * 0.15 });
   }
@@ -453,9 +530,10 @@ function buildDecor() {
 const heroScale = b => b.half * 2 * HERO_HEIGHT;   // the same on-screen size on every layer
 function placeHero(b, keepCloth = true) {
   if (!b) return;
-  const before = hero.root.matrixWorld.clone();
+  const before = hero.face.matrixWorld.clone();
   hero.root.scale.setScalar(heroScale(b));
   hero.root.position.set(b.x, b.y, -b.depth);
+  hero.root.updateMatrixWorld(true);
   for (const c of [hero.cloak, hero.band]) {
     if (!c) continue;
     if (keepCloth) c.carry(before); else c.ready = false;    // a new level starts the cloth fresh
@@ -467,13 +545,13 @@ function startLevel() {
   state.walk = null; state.path = []; state.locked = null;
   $('lock').setAttribute('aria-pressed', 'false'); $('lock').textContent = 'Lock view';
   buildLevel();
-  hero.root.rotation.z = 0;
+  hero.face.rotation.z = hero.heading = Math.PI;   // start facing you
   setRunning(false);
   state.phase = 'play';
   state.lastProgress = performance.now();
   state.stuckShown = false;
   const level = LEVELS[state.level];
-  $('title').textContent = `Level ${state.level + 1} of ${LEVELS.length} · ${level.name}`;
+  $('title').textContent = TESTING ? `Test · ${level.name}` : `Level ${state.level + 1} of ${LEVELS.length} · ${level.name}`;
   baseHint = level.hint;
   say(baseHint);
   for (const id of ['intro', 'calibrate', 'done']) $(id).hidden = true;
@@ -496,8 +574,8 @@ resize();
 // ---------------------------------------------------------------------------
 function stepTo(to) {
   state.walk = { from: state.at, to, t: 0, back: false };
-  const a = state.blocks[state.at], b = state.blocks[to];
-  hero.root.rotation.z = Math.atan2(b.y - a.y, b.x - a.x) - Math.PI / 2;   // face the way we're going
+  const eye = gameEye(), a = project(state.blocks[state.at], eye), b = project(state.blocks[to], eye);
+  hero.heading = Math.atan2(b.y - a.y, b.x - a.x) - Math.PI / 2;   // face the way he runs on screen
   setRunning(true);
 }
 
@@ -510,7 +588,7 @@ function updateWalk(dt, eye) {
   if (A.layer !== B.layer && !w.back && w.on !== B && !touching(A, B, eye)) {
     w.back = true;
     state.path = [];
-    hero.root.rotation.z += Math.PI;                 // turn and run back
+    hero.heading += Math.PI;                         // turn and run back
     say(state.input === 'touch' ? 'Keep the view still while the hero crosses.' : 'Hold steady while the hero crosses!', 3000, true);
   }
   w.t += (w.back ? -1 : 1) * dt / STEP_TIME;
@@ -528,12 +606,12 @@ function updateWalk(dt, eye) {
   else if (onA) on = A;
   else if (onB) on = B;
   const jumped = w.on && w.on !== on;
-  const before = jumped ? hero.root.matrixWorld.clone() : null;
+  const before = jumped ? hero.face.matrixWorld.clone() : null;
   w.on = on;
   const p = unproject(sx, sy, on.depth, eye);
   hero.root.scale.setScalar(heroScale(on));
   hero.root.position.set(p.x, p.y, -on.depth);
-  if (jumped) { hero.cloak?.carry(before); hero.band?.carry(before); }
+  if (jumped) { hero.root.updateMatrixWorld(true); hero.cloak?.carry(before); hero.band?.carry(before); }
 }
 
 function arrive(index, eye) {
@@ -552,11 +630,12 @@ function complete() {
   state.phase = 'done';
   state.locked = null;
   const last = state.level === LEVELS.length - 1;
-  $('doneTitle').textContent = last ? 'You finished the prototype!' : 'Level complete!';
-  $('doneText').textContent = last
-    ? 'That\'s every level so far. Play again, or tweak the settings to see how it feels.'
+  $('doneTitle').textContent = TESTING ? 'Test level complete!' : last ? 'You finished the prototype!' : 'Level complete!';
+  $('doneText').textContent = TESTING ? 'Play it again, or go back to the editor to keep tweaking.'
+    : last ? 'That\'s every level so far. Play again, or tweak the settings to see how it feels.'
     : `Next: ${LEVELS[state.level + 1].name}.`;
   $('next').textContent = last ? 'Play again' : 'Next level';
+  post({ type: 'sightline:complete' });
   $('done').hidden = false;
   $('bar').hidden = true;
   $('panel').hidden = true;
@@ -597,6 +676,7 @@ canvas.addEventListener('pointermove', e => {
     const k = 0.0004;   // meters of viewpoint movement per pixel dragged
     state.view.x = Math.max(-0.12, Math.min(0.12, down.view.x + dx * k));
     state.view.y = Math.max(-0.12, Math.min(0.12, down.view.y - dy * k));
+    post({ type: 'sightline:view', x: state.view.x, y: state.view.y });
   }
 });
 canvas.addEventListener('pointerup', e => { if (down && !down.moved) onTap(e.clientX, e.clientY); down = null; });
@@ -700,7 +780,7 @@ function glowFor(key) {
 const SPARK_COLORS = [0xffffff, 0xc8f6ff, 0xfff0a8];
 const sparkles = Array.from({ length: 110 }, () => {
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: starTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
-  s.visible = false; fx.add(s);
+  s.visible = false; s.renderOrder = 1001; fx.add(s);     // drawn after the hero, so they swirl around him
   return { s, life: 1, age: 0, vel: new THREE.Vector3(), size: 0, spin: 0 };
 });
 let nextSpark = 0;
@@ -783,7 +863,7 @@ let last = performance.now(), lastStats = 0;
 const swayEye = { x: 0, y: 0, z: 0.32 };
 
 function frame(now) {
-  const dt = Math.min((now - last) / 1000, 0.1), secs = now / 1000;
+  const dt = Math.min((now - last) / 1000, 0.1) * window.sightline.timeScale, secs = now / 1000;
   last = now;
   if (state.input === 'camera') tracker.update(now);
 
@@ -840,6 +920,11 @@ function frame(now) {
     if (c.m.position.x > c.spanX) c.m.position.x = -c.spanX;
   }
   hero.mixer?.update(still ? 0 : dt);
+  // Turn smoothly toward where he's heading (a snap turn would flick the cloak through him),
+  // and ease his haze to match the height he's on.
+  const turn = Math.atan2(Math.sin(hero.heading - hero.face.rotation.z), Math.cos(hero.heading - hero.face.rotation.z));
+  hero.face.rotation.z += Math.sign(turn) * Math.min(Math.abs(turn), 13 * dt);
+  HERO_LOOK.uHazeFix.value += (0.35 * hazeAt(-hero.root.position.z) - HERO_LOOK.uHazeFix.value) * (1 - Math.exp(-6 * dt));
   if (hero.mixer) {                                   // cloth follows the animated body
     hero.root.updateMatrixWorld(true);
     hero.cloak?.step(dt);
@@ -857,8 +942,27 @@ function frame(now) {
 }
 requestAnimationFrame(frame);
 
+// The editor's live preview: it sends the level being edited and the viewpoint, and hears back
+// when you drag the view here.
+function post(msg) { if (EMBED && parent !== window) parent.postMessage(msg, location.origin); }
+if (EMBED) {
+  addEventListener('message', e => {
+    if (e.origin !== location.origin || !e.data) return;
+    if (e.data.type === 'sightline:level') {
+      LEVELS = [normalizeLevel(e.data.level)];
+      state.level = 0;
+      if (state.phase === 'play' && !state.walk && state.at < LEVELS[0].blocks.length && !e.data.restart) {
+        buildLevel();                     // keep the hero where he is while you edit
+      } else startLevel();
+    } else if (e.data.type === 'sightline:view') {
+      state.view = { x: e.data.x, y: e.data.y };
+    }
+  });
+  useTouch().then(() => { say(''); post({ type: 'sightline:ready' }); });
+}
+
 // Debug shortcuts: ?touch starts in touch mode, &view=x,y (cm) sets the viewpoint.
-if (params.has('touch')) {
+if (params.has('touch') && !EMBED) {
   useTouch().then(() => {
     const [vx, vy] = (params.get('view') || '0,0').split(',').map(Number);
     state.view = { x: (vx || 0) / 100, y: (vy || 0) / 100 };

@@ -54,7 +54,7 @@ rng = np.random.default_rng(4)
 # ---------- grass top: soft light/dark patches plus little painted blade ticks ----------
 t = fbm(S, 3, 1) * 0.75 + fbm(S, 9, 2) * 0.25
 t = np.clip((t - 0.35) * 1.8, 0, 1)
-grass = mix(hexrgb("#5fbf43"), hexrgb("#8fe063"), t)
+grass = mix(hexrgb("#3d8a32"), hexrgb("#5ca844"), t)   # a deep green, so haze shows on lower layers
 img = Image.fromarray(grass.astype(np.uint8))
 marks = []
 for _ in range(520):
@@ -68,7 +68,7 @@ for _ in range(520):
 def blades(d, dx, dy):
     for x, y, ang, ln, light in marks:
         x2, y2 = x + dx + math.cos(ang) * ln, y + dy + math.sin(ang) * ln
-        col = (182, 240, 120, 120) if light else (54, 140, 46, 110)
+        col = (130, 196, 88, 120) if light else (30, 92, 30, 110)
         d.line([(x + dx, y + dy), (x2, y2)], fill=col, width=2)
 
 
@@ -78,7 +78,7 @@ save(np.asarray(img).astype(np.float32), "grass_top.jpg")
 
 # ---------- grass side (turf edge): bright at the top, deeper green below, with vertical strokes ----------
 yy = np.linspace(0, 1, S)[:, None] * np.ones((1, S))
-side = mix(hexrgb("#7fd457"), hexrgb("#3f9a35"), np.clip(yy * 1.1 + (fbm(S, 6, 5) - 0.5) * 0.3, 0, 1))
+side = mix(hexrgb("#56a640"), hexrgb("#286626"), np.clip(yy * 1.1 + (fbm(S, 6, 5) - 0.5) * 0.3, 0, 1))
 streak = noise(S, 32, 6)[0:1, :].repeat(S, 0)
 side *= (0.92 + 0.12 * streak)[..., None]
 save(side, "grass_side.jpg")
@@ -144,7 +144,7 @@ chips = np.clip((noise(S, 40, 25) - 0.8) * 6, 0, 1)
 stone *= (1 - 0.18 * chips)[..., None]
 stone[mortar] = hexrgb("#8f8371")
 moss_mask = np.clip((fbm(S, 5, 23) - 0.52) * 5, 0, 1) * np.clip(1.2 - np.arange(S)[:, None] / S * 1.6, 0, 1)
-stone = stone * (1 - moss_mask[..., None]) + mix(hexrgb("#5aa63c"), hexrgb("#86cf56"), fbm(S, 12, 24)) * moss_mask[..., None]
+stone = stone * (1 - moss_mask[..., None]) + mix(hexrgb("#3f8a35"), hexrgb("#5fae48"), fbm(S, 12, 24)) * moss_mask[..., None]
 save(stone, "stone.jpg")
 
 # ---------- cloak fabric: deep red with a soft weave and fold shading ----------

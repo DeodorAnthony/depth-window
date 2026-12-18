@@ -1,4 +1,4 @@
-// Sightline: game rules and level data.
+// Sightline: the game's rules.
 // Pure maths, no DOM and no three.js, so it runs in the browser and in Node (see tools/check-levels.mjs).
 //
 // Coordinates are in meters, with the origin at the centre of the screen:
@@ -16,37 +16,8 @@ export const TOUCH = {
   side: 0.5,      // the touching edges must share at least this much length
 };
 
-// Levels use "screen tiles": x across and y up, counted from the centre of the screen,
-// where one tile is a sixth of the screen width. At your comfortable starting position every
-// layer lines up exactly on this grid, so x: 0.4 on a deep layer looks 0.4 tiles off and needs
-// a head move to close. Each block is [x, y, layer].
-export const LEVELS = [
-  {
-    name: 'First step',
-    hint: 'Tap the island next to the hero to run there. Reach the golden ring.',
-    stuckHint: 'The hazier path is lower down. Move your head until it touches your path, then tap it.',
-    start: 0,
-    goal: 7,
-    blocks: [
-      [-0.5, -4, 0], [-0.5, -3, 0], [-0.5, -2, 0], [-0.5, -1, 0],
-      [0.4, -0.15, 2], [0.4, 0.85, 2], [0.4, 1.85, 2], [0.4, 2.85, 2],
-    ],
-  },
-  {
-    name: 'Up and over',
-    hint: 'Three heights now. Line up each step, then hold steady while the hero crosses.',
-    stuckHint: 'Look for an island that is almost touching your path, and move your head to close the gap.',
-    start: 0,
-    goal: 13,
-    blocks: [
-      [-2.5, -3, 0], [-1.5, -3, 0], [-0.5, -3, 0],           // 0-2  high, start on the left
-      [0.9, -3, 1], [0.9, -2, 1], [0.9, -1, 1],              // 3-5  middle, a small gap to the right
-      [0.9, 0.3, 2], [0.9, 1.3, 2], [-0.1, 1.3, 2], [-1.1, 1.3, 2],  // 6-9  low, a gap above
-      [1.9, 1.3, 2],                                         // 10   a dead end
-      [-2.45, 1.3, 0], [-2.45, 2.3, 0], [-2.45, 3.3, 0],     // 11-13 high again, up to the goal
-    ],
-  },
-];
+// Levels live in game/levels/*.json (see levels.js). Blocks there are [x, y, layer], in "screen
+// tiles" from the centre of the screen as they appear from the comfortable starting view.
 
 const scaleAt = (eyeZ, depth) => eyeZ / (eyeZ + depth);   // how much a layer shrinks on screen
 

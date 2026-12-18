@@ -12,4 +12,8 @@ The textures come from `tools/textures/make_textures.py`; put its output in `~/3
   dropped into `~/3D Objects/sightline/inbox` (output goes to `outbox`). Closing Blender stops it.
 
 Exports land in `~/3D Objects/sightline/outbox`; copy them to `game/assets/`.
+
+For colour-only changes there's no need to re-export: `python3 tools/glb_retex.py IN.glb OUT.glb --image NAME=FILE.jpg --color MATERIAL=#rrggbb`
+swaps textures and material colours inside a .glb (`--list` shows what's there). Keep these scripts in step with
+any such change so the next full export matches.
 Built with Blender 2.92 (also written to work with 3.x).
