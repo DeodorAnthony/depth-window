@@ -132,7 +132,8 @@ label{flex:1}
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { LEVELS, buildWorld, project, unproject, touching, neighbours, findPath, headHint } from './logic.js';
+import { LEVELS, buildWorld, project, unproject, touching, neighbours, findPath, headHint, alignment, seam, over } from './logic.js';
+import { Cloth } from './cloth.js';
 import { HeadTracker, metersPerPoint as M } from './tracker.js';
 
 const NEAR = 0.02, FAR = 4, STEP_TIME = 0.36;
@@ -179,6 +180,7 @@ const state = {
 // Handy when debugging from the console: sightline.state, and where island i is on screen.
 window.sightline = {
   state,
+  get hero() { return hero; },
   screenOf: i => { const p = project(state.blocks[i], gameEye()); return { x: innerWidth / 2 + p.x / M, y: innerHeight / 2 - p.y / M }; },
 };
 
@@ -238,8 +240,8 @@ skyLight.position.set(0, 0, 1);       // "up" is toward you
 scene.add(sun, sun.target, skyLight);
 
 let screenW = 0.0712, screenH = 0.1544, tile = screenW / 6;
-const world = new THREE.Group(), cloudLayer = new THREE.Group();
-scene.add(world, cloudLayer);
+const world = new THREE.Group(), cloudLayer = new THREE.Group(), decor = new THREE.Group(), fx = new THREE.Group();
+scene.add(world, cloudLayer, decor, fx);
 
 function updateProjection(e) {
   const s = NEAR / Math.max(e.z, 0.01);
@@ -289,26 +291,64 @@ function buildClouds() {
 }
 
 // ---------------------------------------------------------------------------
-// Models from Blender: grass islands and the caped hero
+// Models from Blender: grass islands, floating ruins and the hero
 // ---------------------------------------------------------------------------
 const loader = new GLTFLoader();
-const assets = { islands: null, hero: null };
-let islandViews = [], goalRing = null;
-const hero = { root: new THREE.Group(), mixer: null, run: null, idle: null, running: false };
+const RUIN_KINDS = ['rubble_a', 'rubble_b', 'rubble_c', 'pillar', 'pillar_short', 'arch', 'block'];
+const assets = { islands: null, ruins: null };
+let islandViews = [], goalRing = null, decorItems = [];
+const hero = { root: new THREE.Group(), mixer: null, run: null, idle: null, running: false, cloak: null, band: null };
 scene.add(hero.root);
 
+// A soft rim of warm sky light around every model's edges, for a clean, bright, storybook look.
+const RIM = { uRimColor: { value: new THREE.Color(0xfff4dc) }, uRim: { value: 0.16 } };
+const rimmed = new WeakSet();
+function addRim(material) {
+  if (!material || rimmed.has(material) || !material.isMeshStandardMaterial) return material;
+  rimmed.add(material);
+  material.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, RIM);
+    shader.fragmentShader = 'uniform vec3 uRimColor;\nuniform float uRim;\n' + shader.fragmentShader.replace('#include <opaque_fragment>',
+      'float rimF = pow(1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0), 3.5);\n' +
+      'outgoingLight += uRimColor * rimF * uRim;\n#include <opaque_fragment>');
+  };
+  material.customProgramCacheKey = () => 'rim';
+  return material;
+}
+const withRim = root => root.traverse(o => { if (o.isMesh) [].concat(o.material).forEach(addRim); });
+
 const loaded = Promise.all([
-  loader.loadAsync('assets/islands.glb').then(g => { assets.islands = ['island_a', 'island_b', 'island_c'].map(n => g.scene.getObjectByName(n)); }),
+  loader.loadAsync('assets/islands.glb').then(g => {
+    withRim(g.scene);
+    assets.islands = ['island_a', 'island_b', 'island_c'].map(n => g.scene.getObjectByName(n));
+  }),
+  loader.loadAsync('assets/ruins.glb').then(g => {
+    withRim(g.scene);
+    assets.ruins = Object.fromEntries(RUIN_KINDS.map(n => [n, g.scene.getObjectByName(n)]));
+  }),
   loader.loadAsync('assets/hero.glb').then(g => {
     const model = g.scene;
     model.rotation.x = Math.PI / 2;      // Blender's up becomes "toward you"
     model.traverse(o => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
+    withRim(model);
     hero.root.add(model);
     hero.mixer = new THREE.AnimationMixer(model);
     const clip = name => g.animations.find(a => a.name === name);
     hero.run = hero.mixer.clipAction(clip('Run'));
     hero.idle = hero.mixer.clipAction(clip('Idle'));
     hero.idle.play();
+    // Cloth: the cloak hangs on three chains tied side by side; the headband tails on one more.
+    const chain = side => [1, 2, 3, 4].map(k => `cloak_${side}_${k}`).concat(`cloak_${side}_tip`);
+    hero.cloak = new Cloth(hero.root, ['L', 'C', 'R'].map(chain), {
+      links: [[0, 1], [1, 2]], gravity: 6, drag: 0.9, wind: 0.5,
+      collide: p => {                     // stay behind his back and legs, and off the ground
+        let moved = false;
+        if (p.z < 0.52 && p.y > -0.12) { p.y = -0.12; moved = true; }
+        if (p.z < 0.03) { p.z = 0.03; moved = true; }
+        return moved;
+      },
+    });
+    hero.band = new Cloth(hero.root, [['band_1', 'band_2', 'band_3', 'band_tip']], { gravity: 3.5, drag: 0.88, wind: 1.2 });
   }),
 ]).then(() => { $('loading').hidden = true; buildLevel(); })
   .catch(err => { $('loading').textContent = 'The islands couldn\'t load. Check your connection and reload.'; console.error(err); });
@@ -343,8 +383,8 @@ function buildLevel() {
     island.traverse(o => {
       if (!o.isMesh) return;
       o.castShadow = o.receiveShadow = true;
-      if (o.material.name === 'grass') {           // each island gets its own grass so it can glow
-        o.material = o.material.clone();
+      if (o.material.name === 't_grass_top') {     // each island gets its own grass so it can glow
+        o.material = addRim(o.material.clone());
         o.material.color.lerp(skyTint, LAYER_TINT[b.layer]);
         grass = o.material;
       }
@@ -364,14 +404,62 @@ function buildLevel() {
   goalRing.position.set(g.x, g.y, -g.depth + g.half * 0.5);
   goalRing.castShadow = true;
   world.add(goalRing);
-  placeHero(state.blocks[state.at]);
+  placeHero(state.blocks[state.at], false);
+  for (const m of glows.values()) fx.remove(m);
+  glows.clear();
+  buildDecor();
+}
+
+// ---------------------------------------------------------------------------
+// Floating ruins and rubble at many depths. They keep clear of the islands they float above
+// (allowing for head movement), and may drift underneath islands that are higher than them.
+// ---------------------------------------------------------------------------
+function buildDecor() {
+  decor.clear(); decorItems = [];
+  if (!assets.ruins || !state.blocks.length) return;
+  let seed = 101 + state.level * 977;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const n = state.neutral, depths = [0.03, 0.045, 0.07, 0.085, 0.12, 0.15, 0.19, 0.25, 0.33, 0.45];
+  const placed = [];
+  for (let tries = 0; tries < 600 && placed.length < 16; tries++) {
+    const depth = depths[Math.floor(rnd() * depths.length)] * (0.9 + rnd() * 0.2);
+    const kind = RUIN_KINDS[Math.floor(rnd() * RUIN_KINDS.length)];
+    const size = kind.startsWith('rubble') ? 0.45 + rnd() * 0.35 : kind === 'block' ? 0.5 + rnd() * 0.3 : 0.75 + rnd() * 0.35;
+    const sx = (rnd() * 2 - 1) * screenW * 0.62, sy = (rnd() * 2 - 1) * screenH * 0.6;
+    const k = n.z / (n.z + depth), half = size * tile * 0.6;
+    const clear = state.blocks.every(b => {
+      if (depth > b.depth + 0.015) return true;
+      const p = project(b, n), margin = Math.abs(depth / (n.z + depth) - b.depth / (n.z + b.depth)) * 0.08 + tile * 0.3;
+      return Math.abs(sx - p.x) > p.h + half + margin || Math.abs(sy - p.y) > p.h + half + margin;
+    }) && placed.every(o => Math.abs(o.depth - depth) > 0.03 || Math.hypot(o.sx - sx, o.sy - sy) > (o.half + half) * 1.2);
+    if (!clear) continue;
+    const w = unproject(sx, sy, depth, n);
+    const holder = new THREE.Group(), spin = new THREE.Group();
+    holder.position.set(w.x, w.y, -depth);
+    holder.scale.setScalar(size * tile / k);
+    const piece = assets.ruins[kind].clone();
+    piece.position.set(0, 0, 0);
+    piece.rotation.set(Math.PI / 2, 0, 0);
+    piece.traverse(o => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
+    if (kind === 'rubble_b' || kind === 'block') spin.rotation.set((rnd() - 0.5) * 0.6, (rnd() - 0.5) * 0.6, rnd() * 6.28);
+    else if (kind.startsWith('rubble')) spin.rotation.set(rnd() * 6.28, rnd() * 6.28, rnd() * 6.28);
+    else spin.rotation.set(Math.PI / 2 + (rnd() - 0.5) * 0.8, (rnd() - 0.5) * 0.8, rnd() * 6.28);   // lie columns over
+    spin.add(piece); holder.add(spin); decor.add(holder);
+    placed.push({ sx, sy, depth, half });
+    decorItems.push({ holder, spin, baseZ: -depth, phase: rnd() * 6.28, bob: (tile / k) * 0.06, turn: (rnd() - 0.5) * 0.15 });
+  }
 }
 
 const heroScale = b => b.half * 2 * HERO_HEIGHT;   // the same on-screen size on every layer
-function placeHero(b) {
+function placeHero(b, keepCloth = true) {
   if (!b) return;
+  const before = hero.root.matrixWorld.clone();
   hero.root.scale.setScalar(heroScale(b));
   hero.root.position.set(b.x, b.y, -b.depth);
+  for (const c of [hero.cloak, hero.band]) {
+    if (!c) continue;
+    if (keepCloth) c.carry(before); else c.ready = false;    // a new level starts the cloth fresh
+  }
 }
 
 function startLevel() {
@@ -417,8 +505,9 @@ function updateWalk(dt, eye) {
   const w = state.walk;
   if (!w) return;
   const A = state.blocks[w.from], B = state.blocks[w.to];
-  // Crossing between heights only works while the islands still look connected.
-  if (A.layer !== B.layer && !w.back && w.t < 0.5 && !touching(A, B, eye)) {
+  // Crossing between heights only works while the islands still look connected,
+  // right up until he's standing over the far one.
+  if (A.layer !== B.layer && !w.back && w.on !== B && !touching(A, B, eye)) {
     w.back = true;
     state.path = [];
     hero.root.rotation.z += Math.PI;                 // turn and run back
@@ -428,12 +517,23 @@ function updateWalk(dt, eye) {
   if (w.back && w.t <= 0) { state.walk = null; placeHero(A); setRunning(false); return; }
   if (!w.back && w.t >= 1) { state.walk = null; arrive(w.to, eye); return; }
 
-  // Run along the straight line you see on screen, easing between the two heights.
+  // Run along the straight line you see on screen. He stands on whichever island is under him
+  // there (the higher one where they overlap), so he steps across at the seam instead of sinking
+  // into one island or rising up through the other.
   const t = w.t, pa = project(A, eye), pb = project(B, eye);
-  const depth = A.depth + (B.depth - A.depth) * t;
-  const p = unproject(pa.x + (pb.x - pa.x) * t, pa.y + (pb.y - pa.y) * t, depth, eye);
-  hero.root.scale.setScalar(heroScale(A) + (heroScale(B) - heroScale(A)) * t);
-  hero.root.position.set(p.x, p.y, -depth);
+  const sx = pa.x + (pb.x - pa.x) * t, sy = pa.y + (pb.y - pa.y) * t;
+  const onA = over(A, sx, sy, eye), onB = over(B, sx, sy, eye);
+  let on = w.on || A;
+  if (onA && onB) on = A.depth <= B.depth ? A : B;
+  else if (onA) on = A;
+  else if (onB) on = B;
+  const jumped = w.on && w.on !== on;
+  const before = jumped ? hero.root.matrixWorld.clone() : null;
+  w.on = on;
+  const p = unproject(sx, sy, on.depth, eye);
+  hero.root.scale.setScalar(heroScale(on));
+  hero.root.position.set(p.x, p.y, -on.depth);
+  if (jumped) { hero.cloak?.carry(before); hero.band?.carry(before); }
 }
 
 function arrive(index, eye) {
@@ -562,6 +662,121 @@ document.addEventListener('visibilitychange', async () => {
 });
 
 // ---------------------------------------------------------------------------
+// The "lined up" glow: soft light along the seam where two islands at different heights meet,
+// with sparkles. It switches on as soon as they connect, brightens as they line up more exactly,
+// and swells while the hero crosses.
+// ---------------------------------------------------------------------------
+function paintTexture(draw, size = 128) {
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  draw(c.getContext('2d'), size);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+const glowTex = paintTexture((g, s) => {
+  const r = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+  r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.35, 'rgba(255,255,255,0.55)'); r.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = r; g.fillRect(0, 0, s, s);
+});
+const starTex = paintTexture((g, s) => {               // a soft four-pointed twinkle
+  const c = s / 2; g.translate(c, c);
+  const r = g.createRadialGradient(0, 0, 0, 0, 0, c * 0.45);
+  r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = r; g.beginPath(); g.arc(0, 0, c * 0.45, 0, Math.PI * 2); g.fill();
+  g.fillStyle = 'rgba(255,255,255,0.95)';
+  for (const a of [0, Math.PI / 2]) {
+    g.save(); g.rotate(a); g.beginPath(); g.moveTo(-c, 0);
+    g.quadraticCurveTo(0, -c * 0.1, c, 0); g.quadraticCurveTo(0, c * 0.1, -c, 0); g.fill(); g.restore();
+  }
+});
+const glows = new Map();
+function glowFor(key) {
+  let m = glows.get(key);
+  if (!m) {
+    m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({
+      map: glowTex, color: 0xb8f6ff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    fx.add(m); glows.set(key, m);
+  }
+  return m;
+}
+const SPARK_COLORS = [0xffffff, 0xc8f6ff, 0xfff0a8];
+const sparkles = Array.from({ length: 110 }, () => {
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: starTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  s.visible = false; fx.add(s);
+  return { s, life: 1, age: 0, vel: new THREE.Vector3(), size: 0, spin: 0 };
+});
+let nextSpark = 0;
+function spark(x, y, z, size, vel, life) {
+  const p = sparkles[nextSpark++ % sparkles.length];
+  p.s.position.set(x, y, z); p.vel.copy(vel); p.size = size; p.life = life; p.age = 0;
+  p.spin = (Math.random() - 0.5) * 4; p.s.visible = true;
+  p.s.material.color.setHex(SPARK_COLORS[Math.floor(Math.random() * SPARK_COLORS.length)]);
+}
+const _vel = new THREE.Vector3();
+const chance = n => { let k = Math.floor(n); if (Math.random() < n - k) k++; return k; };
+
+// Returns how brightly each island is glowing (by index), for tinting their grass.
+function updateFx(dt, eye, secs) {
+  const lit = new Map(), seen = new Set();
+  if (state.phase === 'play' || state.phase === 'done') {
+    const blocks = state.blocks, w = state.walk;
+    for (let i = 0; i < blocks.length; i++) for (let j = i + 1; j < blocks.length; j++) {
+      const a = blocks[i], b = blocks[j];
+      if (a.layer === b.layer) continue;
+      const q = alignment(a, b, eye);
+      if (q < 0) continue;
+      let level = 0.25 + 0.75 * q;                       // on as soon as they connect, brightest when exact
+      if (w && ((w.from === i && w.to === j) || (w.from === j && w.to === i))) {
+        level += 0.3 + 0.7 * Math.sin(Math.PI * Math.min(1, Math.max(0, w.t)));
+      }
+      const key = `${i}-${j}`;
+      seen.add(key);
+      lit.set(i, Math.max(lit.get(i) || 0, level));
+      lit.set(j, Math.max(lit.get(j) || 0, level));
+
+      const sm = seam(a, b, eye), top = a.depth < b.depth ? a : b;
+      const grow = (eye.z + top.depth) / eye.z, tileW = tile * grow;   // screen size -> size at that depth
+      const pos = unproject(sm.x, sm.y, top.depth, eye);
+      const m = glowFor(key);
+      const len = Math.max(sm.length, tile * 0.3) * grow * 1.2, width = tileW * (0.35 + 0.3 * Math.min(level, 1.6));
+      m.position.set(pos.x, pos.y, -top.depth + 0.0006);
+      m.scale.set(sm.axis === 'x' ? width : len, sm.axis === 'x' ? len : width, 1);
+      m.material.opacity = Math.min(1, 0.3 + 0.5 * level) * (0.85 + 0.15 * Math.sin(secs * 6));
+      m.visible = true;
+
+      for (let n = chance((5 + 35 * level) * dt); n > 0; n--) {
+        const along = (Math.random() - 0.5) * sm.length, across = (Math.random() - 0.5) * tile * 0.2;
+        const px = sm.axis === 'x' ? sm.x + across : sm.x + along, py = sm.axis === 'x' ? sm.y + along : sm.y + across;
+        const wp = unproject(px, py, top.depth, eye);
+        _vel.set((Math.random() - 0.5) * 0.3, (Math.random() - 0.5) * 0.3, 0.35 + Math.random() * 0.45).multiplyScalar(tileW);
+        spark(wp.x, wp.y, -top.depth + Math.random() * 0.2 * tileW, tileW * (0.1 + 0.12 * Math.random()) * (0.75 + 0.25 * Math.min(level, 1.6)),
+          _vel, 0.5 + Math.random() * 0.6);
+      }
+      // While he crosses, sparkles swirl up around him too.
+      if (level > 1 && hero.root.visible) {
+        const hs = hero.root.scale.x;
+        for (let n = chance(30 * (level - 1) * dt); n > 0; n--) {
+          const ang = Math.random() * Math.PI * 2, r = hs * (0.15 + Math.random() * 0.25);
+          _vel.set(Math.cos(ang) * 0.2, Math.sin(ang) * 0.2, 0.6 + Math.random() * 0.4).multiplyScalar(hs);
+          spark(hero.root.position.x + Math.cos(ang) * r, hero.root.position.y + Math.sin(ang) * r,
+            hero.root.position.z + Math.random() * hs * 0.6, hs * (0.08 + 0.08 * Math.random()), _vel, 0.4 + Math.random() * 0.4);
+        }
+      }
+    }
+  }
+  for (const [key, m] of glows) if (!seen.has(key)) m.visible = false;
+  for (const p of sparkles) {
+    if (!p.s.visible) continue;
+    p.age += dt;
+    if (p.age >= p.life) { p.s.visible = false; continue; }
+    const k = p.age / p.life, swell = Math.sin(Math.PI * k);
+    p.s.position.addScaledVector(p.vel, dt);
+    p.s.scale.setScalar(p.size * (0.35 + 0.65 * swell));
+    p.s.material.rotation += p.spin * dt;
+    p.s.material.opacity = swell * (0.75 + 0.25 * Math.sin(p.age * 24 + p.size * 9e3));
+  }
+  return lit;
+}
+
+// ---------------------------------------------------------------------------
 // Main loop
 // ---------------------------------------------------------------------------
 let last = performance.now(), lastStats = 0;
@@ -598,18 +813,24 @@ function frame(now) {
     }
   }
 
-  // Rings on the islands you can run to right now; cross-height links glow.
+  // Rings on the islands you can run to right now; islands that line up across heights glow.
+  const lit = updateFx(dt, eye, secs);
   const reach = state.phase === 'play' && !state.walk ? new Set(neighbours(state.blocks, state.at, eye)) : new Set();
   const pulse = 0.5 + 0.5 * Math.sin(secs * 5);
   islandViews.forEach(({ grass, ring }, i) => {
     const on = reach.has(i), cross = on && state.blocks[i].layer !== state.blocks[state.at].layer;
     ring.material.opacity = on ? 0.6 + 0.35 * pulse : 0;
     ring.material.color.setHex(cross ? COLORS.cross : COLORS.reach);
+    const glow = lit.get(i) || 0;
     if (grass) {
-      grass.emissive.setHex(cross ? COLORS.cross : 0x000000);
-      grass.emissiveIntensity = cross ? 0.2 + 0.25 * pulse : 0;
+      grass.emissive.setHex(glow ? COLORS.cross : 0x000000);
+      grass.emissiveIntensity = glow ? Math.min(0.55, 0.08 + 0.22 * glow) * (0.8 + 0.2 * pulse) : 0;
     }
   });
+  if (!still) for (const d of decorItems) {           // ruins drift and turn slowly
+    d.holder.position.z = d.baseZ + Math.sin(secs * 0.6 + d.phase) * d.bob;
+    d.spin.rotation.z += d.turn * dt;
+  }
   if (goalRing && !still) {
     goalRing.rotation.z += dt * 0.8;
     goalRing.scale.setScalar(1 + 0.06 * Math.sin(secs * 2.4));
@@ -619,6 +840,11 @@ function frame(now) {
     if (c.m.position.x > c.spanX) c.m.position.x = -c.spanX;
   }
   hero.mixer?.update(still ? 0 : dt);
+  if (hero.mixer) {                                   // cloth follows the animated body
+    hero.root.updateMatrixWorld(true);
+    hero.cloak?.step(dt);
+    hero.band?.step(dt);
+  }
 
   renderer.render(scene, camera);
 

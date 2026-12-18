@@ -99,6 +99,39 @@ export function touching(a, b, eye) {
   return edgeTouch(r.gapX, r.sideY) || edgeTouch(r.gapY, r.sideX);
 }
 
+// How well two blocks line up, for the glow: 0 when they don't touch or only just do (at the edge
+// of the valid range), rising to 1 when their edges meet exactly and run fully side by side.
+export function alignment(a, b, eye) {
+  const r = relation(a, b, eye);
+  const score = (gap, side) => {
+    if (!edgeTouch(gap, side)) return -1;
+    const g = gap >= 0 ? 1 - gap / TOUCH.gap : 1 - -gap / TOUCH.overlap;
+    const s = (side - TOUCH.side) / (1 - TOUCH.side);
+    return Math.max(0, Math.min(1, Math.min(g, s)));
+  };
+  return Math.max(score(r.gapX, r.sideY), score(r.gapY, r.sideX));   // -1 means not touching
+}
+
+// Where two touching blocks meet on screen: the middle of their shared edge, its length,
+// and which way it runs ('x' means the blocks sit side by side, so the seam runs along y).
+export function seam(a, b, eye) {
+  const pa = project(a, eye), pb = project(b, eye), r = relation(a, b, eye);
+  if (edgeTouch(r.gapX, r.sideY)) {
+    const s = Math.sign(r.dx) || 1;
+    const lo = Math.max(pa.y - pa.h, pb.y - pb.h), hi = Math.min(pa.y + pa.h, pb.y + pb.h);
+    return { x: (pa.x + s * pa.h + pb.x - s * pb.h) / 2, y: (lo + hi) / 2, length: hi - lo, axis: 'x' };
+  }
+  const s = Math.sign(r.dy) || 1;
+  const lo = Math.max(pa.x - pa.h, pb.x - pb.h), hi = Math.min(pa.x + pa.h, pb.x + pb.h);
+  return { x: (lo + hi) / 2, y: (pa.y + s * pa.h + pb.y - s * pb.h) / 2, length: hi - lo, axis: 'y' };
+}
+
+// Whether a screen point lies over a block's top face.
+export function over(block, sx, sy, eye) {
+  const p = project(block, eye);
+  return Math.abs(sx - p.x) <= p.h && Math.abs(sy - p.y) <= p.h;
+}
+
 export function neighbours(blocks, from, eye) {
   return blocks.filter(b => touching(blocks[from], b, eye)).map(b => b.index);
 }

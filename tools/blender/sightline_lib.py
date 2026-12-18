@@ -27,6 +27,35 @@ def material(name, hexcolor, rough=0.85, metal=0.0):
     return m
 
 
+TEX = os.path.join(ROOT, "textures")
+
+
+def textured(name, image, rough=0.85, metal=0.0):
+    """A material whose base colour comes from an image in sightline/textures."""
+    m = material(name, "#ffffff", rough, metal)
+    nt = m.node_tree
+    for n in [n for n in nt.nodes if n.type == "TEX_IMAGE"]:
+        nt.nodes.remove(n)
+    tex = nt.nodes.new("ShaderNodeTexImage")
+    tex.image = bpy.data.images.load(os.path.join(TEX, image), check_existing=True)
+    nt.links.new(tex.outputs["Color"], nt.nodes["Principled BSDF"].inputs["Base Color"])
+    return m
+
+
+def box_uv(scale=1.0, offset=(0.0, 0.0, 0.0)):
+    """Planar UVs from whichever axis a face points along, so textures wrap boxes and rocks."""
+    ox, oy, oz = offset
+
+    def fn(co, n):
+        ax = max(range(3), key=lambda i: abs(n[i]))
+        if ax == 2:
+            return (co.x * scale + ox, co.y * scale + oy)
+        if ax == 0:
+            return (co.y * scale + oy, co.z * scale + oz)
+        return (co.x * scale + ox, co.z * scale + oz)
+    return fn
+
+
 def scene():
     """The 'Sightline' scene, shown in every Blender window."""
     sc = bpy.data.scenes.get("Sightline") or bpy.data.scenes.new("Sightline")
@@ -66,6 +95,7 @@ class Builder:
     def __init__(self):
         self.bm = bmesh.new()
         self.deform = self.bm.verts.layers.deform.verify()
+        self.uvl = self.bm.loops.layers.uv.verify()
         self.mats, self.groups = [], []
 
     def _index(self, items, item):
@@ -73,14 +103,18 @@ class Builder:
             items.append(item)
         return items.index(item)
 
-    def _finish(self, before_faces, mat, top_mat=None, group=None, smooth=False, weights=None):
+    def _finish(self, before_faces, mat, top_mat=None, group=None, smooth=False, weights=None, uv=None, top_uv=None):
         new_faces = [f for f in self.bm.faces if f not in before_faces]
         verts = {v for f in new_faces for v in f.verts}
         for f in new_faces:
             f.normal_update()
-            use = top_mat if (top_mat is not None and f.normal.z > 0.5) else mat
-            f.material_index = self._index(self.mats, use)
+            is_top = top_mat is not None and f.normal.z > 0.5
+            f.material_index = self._index(self.mats, top_mat if is_top else mat)
             f.smooth = smooth
+            fn = top_uv if (is_top and top_uv) else uv
+            if fn:
+                for loop in f.loops:
+                    loop[self.uvl].uv = fn(loop.vert.co, f.normal)
         if group or weights:
             for v in verts:
                 pairs = weights(v.co) if weights else [(group, 1.0)]
@@ -89,7 +123,7 @@ class Builder:
                         v[self.deform][self._index(self.groups, g)] = w
         return new_faces, list(verts)
 
-    def box(self, center, size, mat, top_mat=None, group=None, bevel=0.0, matrix=None):
+    def box(self, center, size, mat, top_mat=None, group=None, bevel=0.0, matrix=None, uv=None, top_uv=None):
         before = set(self.bm.faces)
         m = Matrix.Translation(Vector(center)) @ Matrix.Diagonal((size[0], size[1], size[2], 1.0))
         if matrix is not None:
@@ -104,34 +138,47 @@ class Builder:
                     break
                 except Exception:
                     continue
-        return self._finish(before, mat, top_mat, group)
+        return self._finish(before, mat, top_mat, group, uv=uv, top_uv=top_uv)
 
-    def cone(self, center, r_bottom, r_top, depth, segments, mat, group=None, rot=(0, 0, 0), jitter=0.0, rnd=None):
+    def cone(self, center, r_bottom, r_top, depth, segments, mat, group=None, rot=(0, 0, 0), jitter=0.0, rnd=None, uv=None, smooth=False, cap=True):
         before = set(self.bm.faces)
         m = Matrix.Translation(Vector(center)) @ Euler(rot).to_matrix().to_4x4()
-        _create(bmesh.ops.create_cone, self.bm, ("radius", "diameter"), cap_ends=True, cap_tris=False,
+        _create(bmesh.ops.create_cone, self.bm, ("radius", "diameter"), cap_ends=cap, cap_tris=False,
                 segments=segments, SIZE1=r_bottom, SIZE2=r_top, depth=depth, matrix=m)
-        faces, verts = self._finish(before, mat, group=group)
+        new = [f for f in self.bm.faces if f not in before]
         if jitter and rnd:
-            for v in verts:
+            for v in {v for f in new for v in f.verts}:
                 v.co += Vector((rnd.uniform(-jitter, jitter), rnd.uniform(-jitter, jitter), rnd.uniform(-jitter, jitter) * 0.5))
-        return faces, verts
+        return self._finish(before, mat, group=group, uv=uv, smooth=smooth)
 
-    def ball(self, center, radius, mat, scale=(1, 1, 1), group=None, subdiv=2, smooth=True, rot=(0, 0, 0)):
+    def ball(self, center, radius, mat, scale=(1, 1, 1), group=None, subdiv=2, smooth=True, rot=(0, 0, 0), uv=None, jitter=0.0, rnd=None):
         before = set(self.bm.faces)
         m = (Matrix.Translation(Vector(center)) @ Euler(rot).to_matrix().to_4x4()
              @ Matrix.Diagonal((scale[0], scale[1], scale[2], 1.0)))
         _create(bmesh.ops.create_icosphere, self.bm, ("radius", "diameter"), subdivisions=subdiv, SIZE=radius, matrix=m)
-        return self._finish(before, mat, group=group, smooth=smooth)
+        if jitter and rnd:
+            for v in {v for f in self.bm.faces if f not in before for v in f.verts}:
+                v.co += Vector(tuple(rnd.uniform(-jitter, jitter) for _ in range(3)))
+        return self._finish(before, mat, group=group, smooth=smooth, uv=uv)
 
-    def grid(self, rows, cols, point, mat, weights):
-        """A sheet of quads; point(r, c) gives each vertex position (used for the cape)."""
+    def grid(self, rows, cols, point, mat, weights, group_of=None, mat_of=None):
+        """A sheet of quads (cloaks, banners). point(r, c) -> position; weights(r, c) -> [(bone, w)].
+        UVs run across (u) and down (v) the sheet. mat_of(r, c) can pick another material per quad."""
         before = set(self.bm.faces)
         vs = [[self.bm.verts.new(point(r, c)) for c in range(cols)] for r in range(rows)]
+        for r in range(rows):
+            for c in range(cols):
+                for g, w in weights(r, c):
+                    if w > 0:
+                        vs[r][c][self.deform][self._index(self.groups, g)] = w
         for r in range(rows - 1):
             for c in range(cols - 1):
-                self.bm.faces.new((vs[r][c], vs[r][c + 1], vs[r + 1][c + 1], vs[r + 1][c]))
-        return self._finish(before, mat, weights=weights, smooth=True)
+                f = self.bm.faces.new((vs[r][c], vs[r][c + 1], vs[r + 1][c + 1], vs[r + 1][c]))
+                f.material_index = self._index(self.mats, mat_of(r, c) if mat_of else mat)
+                f.smooth = True
+                for loop, (rr, cc) in zip(f.loops, ((r, c), (r, c + 1), (r + 1, c + 1), (r + 1, c))):
+                    loop[self.uvl].uv = (cc / (cols - 1), 1 - rr / (rows - 1))
+        return [f for f in self.bm.faces if f not in before]
 
     def to_object(self, name, col):
         bmesh.ops.remove_doubles(self.bm, verts=self.bm.verts, dist=1e-6)
@@ -198,5 +245,6 @@ def export_glb(sc, objects, filename, animations=False, apply=True):
     path = os.path.join(OUT, filename)
     bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, export_apply=apply,
                               export_yup=True, export_animations=animations, export_nla_strips=animations,
-                              export_skins=True, export_cameras=False, export_lights=False)
+                              export_skins=True, export_cameras=False, export_lights=False,
+                              export_image_format="AUTO", export_texcoords=True, export_normals=True)
     print("exported", path, os.path.getsize(path), "bytes")
