@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Sightline</title>
+<meta name="claude:search" content="Sightline is a head-tracked perspective puzzle prototype for phones. Blocks float at different heights inside the screen, and two blocks are connected whenever they look like they touch from where your eye is, so you move your head to line up paths and tap to walk a small explorer to a gold goal tile. Similar to Echochrome and Monument Valley.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b0e14">
+<style>
+:root{color-scheme:dark;--ink:#f6f3ec;--dim:#b9b3a8;--glass:rgba(14,16,22,.76);--line:rgba(255,255,255,.14);--gold:#f6c453;--cyan:#7ee8ff}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#0b0e14;color:var(--ink);overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+body{font:16px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
+canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#cam{position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none}
+.ui{position:fixed;left:0;right:0;padding:0 max(14px,env(safe-area-inset-right)) 0 max(14px,env(safe-area-inset-left));display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}
+.ui>*{pointer-events:auto}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Floating blocks at different heights inside the screen"></canvas>
+<video id="cam" playsinline muted autoplay></video>
+
+<style>
+#top{top:max(10px,env(safe-area-inset-top))}
+.pill{background:var(--glass);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:999px;padding:7px 14px;font-size:14px;font-weight:500;text-align:center;max-width:min(100%,30em)}
+.pill:empty{display:none}
+#title{font-weight:700;font-size:15px}
+#hint{border-radius:18px;line-height:1.35}
+#hint.alert{border-color:var(--cyan)}
+#stats{font-variant-numeric:tabular-nums;font-size:13px;color:var(--dim)}
+</style>
+<div class="ui" id="top">
+  <div class="pill" id="title"></div>
+  <div class="pill" id="hint" role="status" aria-live="polite"></div>
+  <div class="pill" id="stats" hidden></div>
+</div>
+
+<style>
+#bottom{bottom:max(14px,env(safe-area-inset-bottom))}
+.card{width:min(100%,420px);background:var(--glass);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);border:1px solid var(--line);border-radius:24px;padding:22px 20px 18px}
+.card h1{font-size:34px;line-height:1.05;margin:0 0 10px;font-weight:800;letter-spacing:-.01em}
+.card h2{font-size:22px;line-height:1.15;margin:0 0 8px}
+.card p{margin:0 0 14px;color:var(--dim)}
+.card small{display:block;color:var(--dim);font-size:13px;margin-top:12px}
+.card a{color:var(--ink)}
+button{font:inherit;font-weight:600;border:0;border-radius:14px;min-height:46px;padding:0 16px;cursor:pointer;color:var(--ink);background:rgba(255,255,255,.08)}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid #fff;outline-offset:2px}
+button:disabled{opacity:.45}
+.primary{width:100%;background:var(--gold);color:#1a1405;font-size:17px}
+.quiet{width:100%;background:transparent;border:1px solid var(--line);margin-top:8px}
+#bar{display:flex;gap:8px;background:var(--glass);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:20px;padding:6px}
+#bar button{min-height:44px;font-size:15px}
+#lock[aria-pressed=true]{background:var(--cyan);color:#06222b}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px}
+.row output{color:var(--dim);font-variant-numeric:tabular-nums}
+.note{font-size:13px;color:var(--dim);margin:2px 0 10px}
+input[type=range]{width:100%;height:32px;accent-color:var(--gold)}
+input[type=checkbox]{width:24px;height:24px;accent-color:var(--gold)}
+label{flex:1}
+</style>
+<div class="ui" id="bottom">
+  <section class="card" id="intro">
+    <h1>Sightline</h1>
+    <p>Guide the explorer to the gold tile. The blocks float at different heights, and two blocks are connected whenever they <em>look</em> like they touch. Move your head to line up a path, then tap to walk.</p>
+    <button class="primary" id="go">Start head tracking</button>
+    <button class="quiet" id="touch">Use touch instead</button>
+    <small>Prototype. Face tracking runs on this phone; no video leaves it.</small>
+  </section>
+
+  <section class="card" id="calibrate" hidden>
+    <h2>Get comfortable</h2>
+    <p>Hold the phone where it feels natural, about 30 cm from your face, and look at the middle of the screen. The layers will line up from this spot.</p>
+    <button class="primary" id="begin" disabled>Looking for your face…</button>
+  </section>
+
+  <section class="card" id="done" hidden>
+    <h2 id="doneTitle">Level complete</h2>
+    <p id="doneText"></p>
+    <button class="primary" id="next">Next level</button>
+  </section>
+
+  <section class="card" id="panel" hidden>
+    <h2>Settings</h2>
+    <div class="row"><label for="boost">Parallax boost</label><output id="boostOut"></output></div>
+    <input id="boost" type="range" min="1" max="2.5" step="0.1">
+    <p class="note">Higher means smaller head movements line things up.</p>
+    <div class="row"><label for="fov">Camera field of view</label><output id="fovOut"></output></div>
+    <input id="fov" type="range" min="50" max="85" step="1">
+    <div class="row"><label for="flip">Flip left and right</label><input id="flip" type="checkbox"></div>
+    <div class="row"><label for="showStats">Show eye position</label><input id="showStats" type="checkbox"></div>
+    <button class="quiet" id="recenter">Re-center from here</button>
+    <small><a href="../">Back to the depth window demo</a></small>
+  </section>
+
+  <nav id="bar" hidden aria-label="Game controls">
+    <button id="lock" aria-pressed="false">Lock view</button>
+    <button id="restart">Restart</button>
+    <button id="settings" aria-expanded="false">Settings</button>
+  </nav>
+</div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { LEVELS, BLOCK_THICKNESS, buildWorld, project, unproject, touching, neighbours, findPath, headHint } from './logic.js';
+import { HeadTracker, metersPerPoint as M } from './tracker.js';
+
+const NEAR = 0.02, FAR = 2, FLOOR = 0.14, STEP_TIME = 0.34;
+const COLORS = { layers: [0xe8d6ad, 0x86c9a6, 0x7393db], goal: 0xf6c453, explorer: 0xff6a4d, reach: 0x161c2a, cross: 0xffffff, glow: 0x7ee8ff };
+const $ = id => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ---------------------------------------------------------------------------
+// Settings, remembered on this phone
+// ---------------------------------------------------------------------------
+const settings = { boost: 1, fov: 68, flip: false, showStats: false };
+try { Object.assign(settings, JSON.parse(localStorage.getItem('sightline') || '{}')); } catch {}
+const save = () => { try { localStorage.setItem('sightline', JSON.stringify(settings)); } catch {} };
+function syncControls() {
+  $('boost').value = settings.boost; $('boostOut').textContent = (+settings.boost).toFixed(1) + '×';
+  $('fov').value = settings.fov; $('fovOut').textContent = settings.fov + '°';
+  $('flip').checked = settings.flip; $('showStats').checked = settings.showStats;
+  $('stats').hidden = !settings.showStats;
+}
+syncControls();
+for (const id of ['boost', 'fov']) $(id).addEventListener('input', e => { settings[id] = +e.target.value; syncControls(); save(); });
+for (const id of ['flip', 'showStats']) $(id).addEventListener('change', e => { settings[id] = e.target.checked; syncControls(); save(); });
+
+// ---------------------------------------------------------------------------
+// Game state
+// ---------------------------------------------------------------------------
+const state = {
+  input: null,                     // 'camera' | 'touch'
+  phase: 'intro',                  // intro | calibrate | play | done
+  level: Math.max(0, Math.min(LEVELS.length - 1, (+params.get('level') || 1) - 1)),
+  neutral: { x: 0, y: 0, z: 0.32 },// eye position where every layer lines up
+  view: { x: 0, y: 0 },            // touch mode: how far you've dragged the viewpoint (m)
+  locked: null,                    // eye position frozen by "Lock view"
+  blocks: [],
+  at: 0,                           // block the explorer stands on
+  walk: null,                      // current step: { from, to, t, back }
+  path: [],                        // steps still to take
+  lastProgress: 0,
+  stuckShown: false,
+};
+// Handy when debugging from the console: sightline.state, and where block i is on screen.
+window.sightline = {
+  state,
+  screenOf: i => { const p = project(state.blocks[i], gameEye()); return { x: innerWidth / 2 + p.x / M, y: innerHeight / 2 - p.y / M }; },
+};
+
+const tracker = new HeadTracker($('cam'), settings, text => say(text));
+
+let baseHint = '', hintTimer;
+function say(text, ms = 0, alert = false) {
+  clearTimeout(hintTimer);
+  $('hint').textContent = text;
+  $('hint').classList.toggle('alert', alert);
+  if (ms) hintTimer = setTimeout(() => { $('hint').textContent = baseHint; $('hint').classList.remove('alert'); }, ms);
+}
+
+function rawEye() {
+  if (state.input === 'camera') return tracker.eye;
+  return { x: state.neutral.x + state.view.x, y: state.neutral.y + state.view.y, z: state.neutral.z };
+}
+// The eye the game uses: your real one, with any parallax boost, unless the view is locked.
+function gameEye() {
+  if (state.locked) return state.locked;
+  const e = rawEye(), n = state.neutral, b = settings.boost;
+  return { x: n.x + (e.x - n.x) * b, y: n.y + (e.y - n.y) * b, z: e.z };
+}
+
+// ---------------------------------------------------------------------------
+// Rendering: the camera sits at your eye; an off-axis frustum goes through the screen's corners.
+// ---------------------------------------------------------------------------
+const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.NeutralToneMapping;   // keeps light tops from blowing out
+const camera = new THREE.PerspectiveCamera();
+const envMap = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0e14);
+scene.fog = new THREE.Fog(0x0b0e14, 0.34, 0.75);
+scene.environment = envMap;
+scene.environmentIntensity = 0.3;
+
+const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+sun.position.set(0.03, 0.06, 0.6);
+sun.target.position.set(0, 0, -0.07);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -0.1, right: 0.1, top: 0.15, bottom: -0.15, near: 0.3, far: 1.1 });
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.0002;
+scene.add(sun, sun.target, new THREE.AmbientLight(0xffffff, 0.45));
+
+let screenW = 0.0712, screenH = 0.1544, tile = screenW / 6;
+const room = new THREE.Group(), world = new THREE.Group();
+scene.add(room, world);
+
+function updateProjection(e) {
+  const s = NEAR / Math.max(e.z, 0.01);
+  camera.position.set(e.x, e.y, e.z);
+  camera.projectionMatrix.makePerspective((-screenW / 2 - e.x) * s, (screenW / 2 - e.x) * s,
+    (screenH / 2 - e.y) * s, (-screenH / 2 - e.y) * s, NEAR, FAR);
+  camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+}
+
+function gridTexture(bg, line) {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = bg; g.fillRect(0, 0, 128, 128);
+  g.fillStyle = line; g.fillRect(0, 0, 1.5, 128); g.fillRect(126.5, 0, 1.5, 128); g.fillRect(0, 0, 128, 1.5); g.fillRect(0, 126.5, 128, 1.5);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return t;
+}
+const floorGrid = gridTexture('#10151f', '#26334d');
+
+// The world floats over a distant grid floor that catches shadows and fades into the fog.
+// It's much bigger than the screen so you never see its edge, whichever way you lean.
+function buildRoom() {
+  room.clear();
+  const size = 0.6;
+  const map = floorGrid.clone();
+  map.needsUpdate = true;
+  map.repeat.set(size / tile, size / tile);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshStandardMaterial({ map, roughness: 1 }));
+  floor.position.z = -FLOOR;
+  floor.receiveShadow = true;
+  room.add(floor);
+}
+
+// ---------------------------------------------------------------------------
+// Level objects
+// ---------------------------------------------------------------------------
+let blockViews = [], goalRing = null;
+const explorer = makeExplorer();
+scene.add(explorer);
+
+function makeExplorer() {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 24),
+    new THREE.MeshStandardMaterial({ color: COLORS.explorer, roughness: 0.45 }));
+  body.castShadow = true;
+  g.add(body);
+  const white = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x1a1a22, roughness: 0.3 });
+  for (const side of [-1, 1]) {      // two eyes on the front (+y) of the body
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.27, 16, 12), white);
+    eye.position.set(side * 0.38, 0.8, 0.38);
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 10), dark);
+    pupil.position.set(side * 0.4, 1.0, 0.44);
+    g.add(eye, pupil);
+  }
+  return g;
+}
+const explorerRadius = b => b.half * 0.36;   // the same on-screen size on every layer
+
+function buildLevel() {
+  const level = LEVELS[state.level];
+  state.blocks = buildWorld(level, tile, state.neutral);
+  world.clear();
+  blockViews = state.blocks.map(b => {
+    const isGoal = b.index === level.goal;
+    const color = new THREE.Color(isGoal ? COLORS.goal : COLORS.layers[b.layer]);
+    const top = new THREE.MeshStandardMaterial({ color, roughness: 0.7 });
+    const side = new THREE.MeshStandardMaterial({ color: color.clone().multiplyScalar(0.5), roughness: 0.85 });
+    const geo = new THREE.BoxGeometry(b.half * 2, b.half * 2, BLOCK_THICKNESS);
+    const mesh = new THREE.Mesh(geo, [side, side, side, side, top, side]);
+    mesh.position.set(b.x, b.y, -b.depth - BLOCK_THICKNESS / 2);
+    mesh.castShadow = mesh.receiveShadow = true;
+    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo),
+      new THREE.LineBasicMaterial({ color: 0x0b0e14, transparent: true, opacity: 0.4 }));
+    mesh.add(edges);
+    // A ring that appears when the explorer can walk here.
+    const ring = new THREE.Mesh(new THREE.RingGeometry(b.half * 0.3, b.half * 0.4, 40),
+      new THREE.MeshBasicMaterial({ color: COLORS.reach, transparent: true, opacity: 0, depthWrite: false }));
+    ring.position.set(b.x, b.y, -b.depth + 0.0004);
+    world.add(mesh, ring);
+    return { top, ring };
+  });
+  const g = state.blocks[level.goal];
+  goalRing = new THREE.Mesh(new THREE.TorusGeometry(g.half * 0.62, g.half * 0.06, 12, 64),
+    new THREE.MeshStandardMaterial({ color: COLORS.goal, emissive: COLORS.goal, emissiveIntensity: 0.7, roughness: 0.3, metalness: 0.4 }));
+  goalRing.position.set(g.x, g.y, -g.depth + 0.004);
+  goalRing.castShadow = true;
+  world.add(goalRing);
+  placeExplorer(state.blocks[state.at]);
+}
+
+function placeExplorer(b) {
+  const r = explorerRadius(b);
+  explorer.scale.setScalar(r);
+  explorer.position.set(b.x, b.y, -b.depth + r);
+}
+
+function startLevel() {
+  state.at = LEVELS[state.level].start;
+  state.walk = null; state.path = []; state.locked = null;
+  $('lock').setAttribute('aria-pressed', 'false'); $('lock').textContent = 'Lock view';
+  buildLevel();
+  explorer.rotation.z = 0;
+  state.phase = 'play';
+  state.lastProgress = performance.now();
+  state.stuckShown = false;
+  const level = LEVELS[state.level];
+  $('title').textContent = `Level ${state.level + 1} of ${LEVELS.length} · ${level.name}`;
+  baseHint = level.hint;
+  say(baseHint);
+  for (const id of ['intro', 'calibrate', 'done']) $(id).hidden = true;
+  $('bar').hidden = false;
+}
+
+function resize() {
+  renderer.setSize(innerWidth, innerHeight);
+  screenW = innerWidth * M; screenH = innerHeight * M; tile = screenW / 6;
+  buildRoom();
+  state.walk = null; state.path = [];
+  buildLevel();
+}
+let resizeTimer;
+addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(resize, 150); });
+resize();
+
+// ---------------------------------------------------------------------------
+// Walking
+// ---------------------------------------------------------------------------
+function stepTo(to) {
+  state.walk = { from: state.at, to, t: 0, back: false };
+  const a = state.blocks[state.at], b = state.blocks[to];
+  explorer.rotation.z = Math.atan2(b.y - a.y, b.x - a.x) - Math.PI / 2;   // face the way we're going
+}
+
+function updateWalk(dt, eye) {
+  const w = state.walk;
+  if (!w) return;
+  const A = state.blocks[w.from], B = state.blocks[w.to];
+  // Crossing between heights only works while the blocks still look connected.
+  if (A.layer !== B.layer && !w.back && w.t < 0.5 && !touching(A, B, eye)) {
+    w.back = true;
+    state.path = [];
+    say(state.input === 'touch' ? 'Keep the view still while the explorer crosses.' : 'Hold steady while the explorer crosses!', 3000, true);
+  }
+  w.t += (w.back ? -1 : 1) * dt / STEP_TIME;
+  if (w.back && w.t <= 0) { state.walk = null; placeExplorer(A); return; }
+  if (!w.back && w.t >= 1) { state.walk = null; arrive(w.to, eye); return; }
+
+  // Move along the straight line you see on screen, easing between the two heights.
+  const t = w.t, pa = project(A, eye), pb = project(B, eye);
+  const depth = A.depth + (B.depth - A.depth) * t;
+  const r = explorerRadius(A) + (explorerRadius(B) - explorerRadius(A)) * t;
+  const p = unproject(pa.x + (pb.x - pa.x) * t, pa.y + (pb.y - pa.y) * t, depth, eye);
+  explorer.scale.setScalar(r);
+  explorer.position.set(p.x, p.y, -depth + r + Math.sin(Math.PI * t) * r * 0.7);
+}
+
+function arrive(index, eye) {
+  state.at = index;
+  placeExplorer(state.blocks[index]);
+  state.lastProgress = performance.now();
+  if (index === LEVELS[state.level].goal) return complete();
+  const next = state.path.shift();
+  if (next === undefined) return;
+  if (touching(state.blocks[index], state.blocks[next], eye)) stepTo(next);
+  else { state.path = []; say('The path slipped out of line. Line it up again and tap.', 3000, true); }
+}
+
+function complete() {
+  state.phase = 'done';
+  state.locked = null;
+  const last = state.level === LEVELS.length - 1;
+  $('doneTitle').textContent = last ? 'You finished the prototype' : 'Level complete';
+  $('doneText').textContent = last
+    ? 'That\'s every level so far. Play again, or tweak the settings to see how it feels.'
+    : `Next: ${LEVELS[state.level + 1].name}.`;
+  $('next').textContent = last ? 'Play again' : 'Next level';
+  $('done').hidden = false;
+  $('bar').hidden = true;
+  $('panel').hidden = true;
+  say('');
+}
+
+// ---------------------------------------------------------------------------
+// Input: tap a block to walk; in touch mode, drag to move your viewpoint.
+// ---------------------------------------------------------------------------
+function onTap(cx, cy) {
+  if (!$('panel').hidden) { togglePanel(false); return; }
+  if (state.phase !== 'play' || state.walk) return;
+  const eye = gameEye();
+  const sx = (cx - innerWidth / 2) * M, sy = -(cy - innerHeight / 2) * M;
+  const hit = state.blocks
+    .filter(b => { const p = project(b, eye); return Math.abs(sx - p.x) <= p.h * 1.15 && Math.abs(sy - p.y) <= p.h * 1.15; })
+    .sort((a, b) => a.depth - b.depth)[0];
+  if (!hit || hit.index === state.at) return;
+
+  const path = findPath(state.blocks, state.at, hit.index, eye);
+  if (path) { state.path = path; stepTo(state.path.shift()); return; }
+
+  // Not reachable: suggest the head move that would connect it to where the explorer can get.
+  const reachable = [state.at, ...state.blocks.filter(b => findPath(state.blocks, state.at, b.index, eye)).map(b => b.index)];
+  const dir = reachable.map(i => headHint(state.blocks[i], hit, eye)).find(Boolean);
+  const verb = state.input === 'touch' ? 'Drag' : 'Move your head';
+  say(dir ? `Not connected yet. ${verb} ${dir} to line it up.` : 'That block isn\'t connected to anything you can reach.', 3500, true);
+}
+
+let down = null;
+const canvas = $('c');
+canvas.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, t: performance.now(), view: { ...state.view }, moved: false }; });
+canvas.addEventListener('pointermove', e => {
+  if (!down) return;
+  const dx = e.clientX - down.x, dy = e.clientY - down.y;
+  if (Math.hypot(dx, dy) > 10) down.moved = true;
+  if (down.moved && state.input === 'touch' && !state.locked) {
+    const k = 0.0004;   // meters of viewpoint movement per pixel dragged
+    state.view.x = Math.max(-0.12, Math.min(0.12, down.view.x + dx * k));
+    state.view.y = Math.max(-0.12, Math.min(0.12, down.view.y - dy * k));
+  }
+});
+canvas.addEventListener('pointerup', e => { if (down && !down.moved) onTap(e.clientX, e.clientY); down = null; });
+canvas.addEventListener('pointercancel', () => { down = null; });
+
+function togglePanel(open = $('panel').hidden) {
+  $('panel').hidden = !open;
+  $('settings').setAttribute('aria-expanded', String(open));
+}
+$('settings').addEventListener('click', () => togglePanel());
+$('restart').addEventListener('click', () => { state.view = { x: 0, y: 0 }; startLevel(); });
+$('lock').addEventListener('click', () => {
+  state.locked = state.locked ? null : gameEye();
+  $('lock').setAttribute('aria-pressed', String(!!state.locked));
+  $('lock').textContent = state.locked ? 'Unlock view' : 'Lock view';
+  say(state.locked ? 'View locked. Move freely; tap Unlock to look around again.' : baseHint, state.locked ? 3000 : 0);
+});
+$('recenter').addEventListener('click', () => {
+  state.neutral = { ...rawEye() };
+  state.view = { x: 0, y: 0 };
+  state.walk = null; state.path = []; state.locked = null;
+  buildLevel();
+  togglePanel(false);
+  say('Re-centered: the layers line up from here.', 2500);
+});
+$('next').addEventListener('click', () => {
+  state.level = (state.level + 1) % LEVELS.length;
+  state.view = { x: 0, y: 0 };
+  startLevel();
+});
+
+function useTouch() {
+  state.input = 'touch';
+  state.neutral = { x: 0, y: 0, z: 0.32 };
+  startLevel();
+  say('Drag to move your viewpoint. Tap a block to walk.', 5000);
+}
+$('touch').addEventListener('click', useTouch);
+$('go').addEventListener('click', async () => {
+  $('intro').hidden = true;
+  state.input = 'camera';
+  try {
+    await tracker.start();
+  } catch (err) {
+    useTouch();
+    say(`${err.message} Using touch for now: drag to look around.`, 9000, true);
+    return;
+  }
+  state.phase = 'calibrate';
+  $('calibrate').hidden = false;
+  say('');
+  try { await navigator.wakeLock?.request('screen'); } catch {}
+});
+$('begin').addEventListener('click', () => {
+  state.neutral = { ...tracker.eye };
+  startLevel();
+});
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'visible' && state.input === 'camera') { try { await navigator.wakeLock?.request('screen'); } catch {} }
+});
+
+// ---------------------------------------------------------------------------
+// Main loop
+// ---------------------------------------------------------------------------
+let last = performance.now(), lastStats = 0;
+const swayEye = { x: 0, y: 0, z: 0.32 };
+
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, 0.1), secs = now / 1000;
+  last = now;
+  if (state.input === 'camera') tracker.update(now);
+
+  let eye;
+  if (state.phase === 'intro') {        // a gentle sway so the depth shows before you start
+    swayEye.x = still ? 0 : Math.sin(secs * 0.6) * 0.05;
+    swayEye.y = still ? 0 : Math.sin(secs * 0.43) * 0.04;
+    eye = swayEye;
+  } else if (state.phase === 'calibrate') {
+    eye = tracker.eye;
+    const ready = tracker.hasFace;
+    $('begin').disabled = !ready;
+    $('begin').textContent = ready ? 'Start level' : 'Looking for your face…';
+  } else {
+    eye = gameEye();
+    if (state.input === 'camera' && !tracker.hasFace && state.phase === 'play' && !state.locked) say('Looking for your face…');
+    else if ($('hint').textContent === 'Looking for your face…') say(baseHint);
+  }
+  updateProjection(eye);
+
+  if (state.phase === 'play') {
+    updateWalk(dt, eye);
+    if (!state.stuckShown && !state.walk && now - state.lastProgress > 12000) {
+      state.stuckShown = true;
+      baseHint = LEVELS[state.level].stuckHint;
+      say(baseHint);
+    }
+  }
+
+  // Rings on the blocks you can walk to right now; cross-height links glow.
+  const reach = state.phase === 'play' && !state.walk ? new Set(neighbours(state.blocks, state.at, eye)) : new Set();
+  const pulse = 0.5 + 0.5 * Math.sin(secs * 5);
+  blockViews.forEach(({ top, ring }, i) => {
+    const on = reach.has(i), cross = on && state.blocks[i].layer !== state.blocks[state.at].layer;
+    ring.material.opacity = on ? 0.55 + 0.35 * pulse : 0;
+    ring.material.color.setHex(cross ? COLORS.cross : COLORS.reach);
+    top.emissive.setHex(cross ? COLORS.glow : 0x000000);
+    top.emissiveIntensity = cross ? 0.25 + 0.3 * pulse : 0;
+  });
+  if (goalRing && !still) {
+    goalRing.rotation.z += dt * 0.8;
+    goalRing.scale.setScalar(1 + 0.06 * Math.sin(secs * 2.4));
+  }
+  if (!state.walk && !still) {           // a little idle breathing
+    const b = state.blocks[state.at], r = explorerRadius(b);
+    explorer.position.z = -b.depth + r + Math.abs(Math.sin(secs * 2)) * r * 0.08;
+  }
+
+  renderer.render(scene, camera);
+
+  if (settings.showStats && now - lastStats > 150) {
+    lastStats = now;
+    const e = rawEye();
+    $('stats').textContent = `eye x ${(e.x * 100).toFixed(1)}  y ${(e.y * 100).toFixed(1)}  distance ${(e.z * 100).toFixed(0)} cm${state.locked ? '  ·  locked' : ''}`;
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// Debug shortcuts: ?touch starts in touch mode, &view=x,y (cm) sets the viewpoint.
+if (params.has('touch')) {
+  useTouch();
+  const [vx, vy] = (params.get('view') || '0,0').split(',').map(Number);
+  state.view = { x: (vx || 0) / 100, y: (vy || 0) / 100 };
+}
+</script>
+</body>
+</html>
